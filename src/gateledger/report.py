@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from html import escape
 
 from .prices import Usage
-from .records import REASONS, CallRecord, Finding, GateRecord, Record, RunEnd, RunStart, StageRecord
+from .records import REASONS, CallRecord, Finding, GateRecord, Judgment, Record, RunEnd, RunStart, StageRecord
 
 REASON_LABELS = {"initial": "初回", "repair": "直し", "rejudge": "採点のし直し", "fallback": "振り替え"}
 VERDICT_LABELS = {"pass": "合格", "fail": "不合格", "waived": "免除"}
@@ -29,10 +29,23 @@ class GateSummary:
     findings: list[Finding]  # 最後の試行の指摘
     first_findings: list[Finding]  # 1 回目の指摘 (直して合格した時に見せる)
     waive_reason: str | None
+    judges: list[Judgment] = field(default_factory=list)  # 採点役のゲートの判定 (試行の順)
+
+    @property
+    def judge(self) -> Judgment | None:
+        """最後の試行の判定。機械的なゲートと免除は None。"""
+        return self.judges[-1] if self.judges else None
 
     @property
     def final(self) -> str:
         return self.verdicts[-1]
+
+    @property
+    def effective_on_fail(self) -> str:
+        """実際に効いた扱い。止める権限の無い採点役の block は advisory (記録だけして進んだ)。"""
+        if self.on_fail == "block" and self.judge is not None and not self.judge.can_block:
+            return "advisory"
+        return self.on_fail
 
     @property
     def repaired(self) -> bool:
@@ -49,7 +62,7 @@ class GateSummary:
             return "neutral"
         if self.final == "pass":
             return "warning" if self.repaired else "good"
-        return "warning" if self.on_fail == "record" else "critical"
+        return "warning" if self.effective_on_fail in ("record", "advisory") else "critical"
 
     @property
     def mark(self) -> str:
@@ -61,8 +74,10 @@ class GateSummary:
             return "免除"
         if self.final == "pass":
             return "直して合格 (1 回)" if self.repaired else "合格"
-        if self.on_fail == "block":
+        if self.effective_on_fail == "block":
             return "不合格 (停止)"
+        if self.effective_on_fail == "advisory":
+            return "不合格 (参考)"
         if self.on_fail == "repair":
             return "直しても不合格" if len(self.verdicts) > 1 else "不合格"
         return "不合格 (記録のみ)"
@@ -93,12 +108,17 @@ class StageSummary:
         return _by_reason(self.calls)
 
     @property
+    def own_calls(self) -> list[CallRecord]:
+        """ステージ自身の呼び出し (採点役の呼び出しを除く)。"""
+        return [c for c in self.calls if c.gate is None]
+
+    @property
     def served(self) -> list[str]:
-        return list(dict.fromkeys(c.model_served for c in self.calls))
+        return list(dict.fromkeys(c.model_served for c in self.own_calls))
 
     @property
     def mismatched(self) -> bool:
-        return any(c.mismatch for c in self.calls)
+        return any(c.mismatch for c in self.own_calls)
 
 
 @dataclass
@@ -138,6 +158,11 @@ class RunSummary:
         """料金表に無いモデルで、金額を出せなかった呼び出し。"""
         return [c for c in self.calls if c.cost_usd is None]
 
+    @property
+    def reused(self) -> list[Judgment]:
+        """払わずに再利用した採点役の判定 (試行ごと)。"""
+        return [j for s in self.stages for g in s.gates for j in g.judges if j.reused_from is not None]
+
 
 def _by_reason(calls: list[CallRecord]) -> dict[str, float]:
     totals: dict[str, float] = defaultdict(float)
@@ -176,6 +201,8 @@ def summarize(records: list[Record]) -> RunSummary:
                 stage(r.stage).gates.append(gates[key])
             gates[key].verdicts.append(r.verdict)
             gates[key].findings = list(r.findings)
+            if r.judge is not None:
+                gates[key].judges.append(r.judge)
         elif isinstance(r, RunEnd):
             run.status, run.error = r.status, r.error
     return run
@@ -246,6 +273,25 @@ def _findings_text(findings: list[Finding]) -> str:
     return " / ".join(parts) if parts else "(指摘の中身なし)"
 
 
+def _judge_text(j: Judgment) -> str:
+    """採点役の判定を 1 行に: 応えたモデル・基準の版・止める権限 (κ と件数)・再利用。"""
+    if j.can_block and j.calibration is not None and j.calibration.kappa is not None:
+        power = f"止める権限あり (κ {j.calibration.kappa:.2f}・{j.calibration.n} 件)"
+    else:
+        power = f"参考: {j.advisory_reason}"
+    reused = f" · 再利用 (元の実行 {j.reused_from})" if j.reused_from else ""
+    return f"{j.model_served} · {j.rubric} · {power}{reused}"
+
+
+def _reused_text(run: RunSummary) -> str:
+    saved = sum(j.saved_usd or 0.0 for j in run.reused)
+    return f"採点役の判定の再利用 {len(run.reused)} 件 (払わずに済んだ {_usd(saved)})"
+
+
+def _call_place(c: CallRecord) -> str:
+    return f"{c.stage} / {c.gate}" if c.gate else c.stage
+
+
 def _status_word(run: RunSummary) -> tuple[str, str]:
     """実行の状態の 1 語と、その色の役目。"""
     return {"ok": ("通過", "ok"), "blocked": ("停止", "stop"), "error": ("エラー", "stop")}.get(
@@ -311,6 +357,8 @@ def render_text(run: RunSummary) -> str:
             f"  {g.mark} {_pad(f'{g.stage} / {g.gate}', name_w)}  {_pad(f'[{g.on_fail}]', 8)}  "
             f"{_pad(g.label, 18)}  {detail}".rstrip()
         )
+        if g.judge is not None:
+            lines.append(f"    採点役 {_judge_text(g.judge)}")
 
     lines += ["", "理由別の金額"]
     for reason, cost in run.cost_by_reason.items():
@@ -318,12 +366,14 @@ def render_text(run: RunSummary) -> str:
             f"  {_pad(reason, 9)}{_pad(REASON_LABELS[reason], 14)}{_pad(_usd(cost), 10, True)}"
             f"  {_pad(_pct(cost, run.total_cost), 5, True)}"
         )
+    if run.reused:
+        lines += ["", _reused_text(run)]
 
     if run.mismatches:
         lines += ["", f"頼んだモデルと応えたモデルの食い違い ({len(run.mismatches)} 件)"]
         for c in run.mismatches:
             lines.append(
-                f"  {c.stage} (試行 {c.attempt}): {c.model_requested} を頼み、{c.model_served} が応えた"
+                f"  {_call_place(c)} (試行 {c.attempt}): {c.model_requested} を頼み、{c.model_served} が応えた"
                 "。金額は応えたモデルの単価で計算"
             )
     if run.uncosted:
@@ -464,7 +514,7 @@ def _summary_columns(run: RunSummary) -> list[tuple[str, str, str, list[tuple[st
     gates = [g for s in run.stages for g in s.gates]
     first: list[tuple[str, str]] = []
     if run.status == "blocked":
-        stop = next((g for g in gates if g.final == "fail" and g.on_fail == "block"), None)
+        stop = next((g for g in gates if g.final == "fail" and g.effective_on_fail == "block"), None)
         if stop is not None:
             first.append((f"{stop.stage} / {stop.gate} で停止", "stop"))
     elif run.status == "error":
@@ -477,8 +527,8 @@ def _summary_columns(run: RunSummary) -> list[tuple[str, str, str, list[tuple[st
     counts = [f"ゲート {len(gates)} 件" if gates else "ゲートなし"]
     if passed:
         counts.append(f"合格 {passed}" + (f" (直して {repaired})" if repaired else ""))
-    for kind, label in (("record", "記録のみ"), ("repair", "直しても"), ("block", "停止")):
-        n = sum(g.final == "fail" and g.on_fail == kind for g in gates)
+    for kind, label in (("record", "記録のみ"), ("advisory", "参考"), ("repair", "直しても"), ("block", "停止")):
+        n = sum(g.final == "fail" and g.effective_on_fail == kind for g in gates)
         if n:
             counts.append(f"不合格 {n} ({label})")
     waived = sum(g.final == "waived" for g in gates)
@@ -630,7 +680,7 @@ h2{{font-size:15px;margin:32px 0 8px}}
 table{{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}}
 th,td{{padding:6px 10px;border-bottom:1px solid var(--rule);text-align:left;white-space:nowrap;vertical-align:top}}
 th{{background:var(--head);font-weight:600;color:var(--muted)}}
-td.n{{text-align:right}}td.wrap{{white-space:normal;min-width:16em}}
+td.n{{text-align:right}}td.wrap{{white-space:normal;min-width:14em}}
 td.mono{{font-family:{_MONO};font-size:13px}}.warn{{color:var(--warn)}}.stop{{color:var(--stop)}}
 .reason{{margin:12px 0 0;overflow-wrap:anywhere}}
 """
@@ -638,10 +688,12 @@ td.mono{{font-family:{_MONO};font-size:13px}}.warn{{color:var(--warn)}}.stop{{co
 Cell = str | tuple[str, str]  # 文字か (文字, class)
 
 
-def _table(label: str, header: list[str], rows: list[list[Cell]], numeric: set[int], wrap: int | None = None) -> str:
+def _table(
+    label: str, header: list[str], rows: list[list[Cell]], numeric: set[int], wrap: frozenset[int] = frozenset()
+) -> str:
     def td(i: int, cell: Cell) -> str:
         text, cls = cell if isinstance(cell, tuple) else (cell, "")
-        classes = " ".join(c for c in (cls, "n" if i in numeric else "", "wrap" if i == wrap else "") if c)
+        classes = " ".join(c for c in (cls, "n" if i in numeric else "", "wrap" if i in wrap else "") if c)
         return f'<td class="{classes}">{_x(text)}</td>' if classes else f"<td>{_x(text)}</td>"
 
     head = "".join(f"<th>{_x(h)}</th>" for h in header)
@@ -653,8 +705,11 @@ def _table(label: str, header: list[str], rows: list[list[Cell]], numeric: set[i
 
 
 def render_html(run: RunSummary) -> str:
-    gates: list[list[Cell]] = [
-        [
+    all_gates = [g for s in run.stages for g in s.gates]
+    with_judge = any(g.judge for g in all_gates)  # 採点役が無い実行では列を出さない
+    gates: list[list[Cell]] = []
+    for g in all_gates:
+        row: list[Cell] = [
             (f"{g.mark} {g.label}", {"warning": "warn", "critical": "stop"}.get(g.tone, "")),
             (g.stage, "mono"),
             (g.gate, "mono"),
@@ -662,14 +717,12 @@ def render_html(run: RunSummary) -> str:
             " → ".join(VERDICT_LABELS[v] for v in g.verdicts),
             g.waive_reason or (_findings_text(g.first_findings) if "fail" in g.verdicts else ""),
         ]
-        for s in run.stages
-        for g in s.gates
-    ]
+        gates.append([*row, _judge_text(g.judge) if g.judge else ""] if with_judge else row)
     show_time = any(c.latency_ms for c in run.calls)  # 偽物の LLM などで全部 0 の時は列を出さない
     calls: list[list[Cell]] = []
     for c in run.calls:
-        row: list[Cell] = [
-            (c.stage, "mono"),
+        row = [
+            (_call_place(c), "mono"),
             str(c.attempt),
             REASON_LABELS[c.reason],
             (c.model_requested, "mono"),
@@ -695,10 +748,11 @@ def render_html(run: RunSummary) -> str:
         (
             _table(
                 "ゲートの表",
-                ["結果", "ステージ", "ゲート", "落ちた時", "試行ごとの判定", "指摘・免除の理由"],
+                ["結果", "ステージ", "ゲート", "落ちた時", "試行ごとの判定", "指摘・免除の理由"]
+                + (["採点役"] if with_judge else []),
                 gates,
                 set(),
-                wrap=5,
+                wrap=frozenset({5, 6}),
             )
             if gates
             else "<p>ゲートなし</p>"
@@ -712,6 +766,7 @@ def render_html(run: RunSummary) -> str:
         ),
         "<h2>理由別の金額</h2>",
         _table("理由別の金額の表", ["理由", "金額", "割合"], reasons, {1, 2}),
+        *([f"<p>{_x(_reused_text(run))}</p>"] if run.reused else []),
         "</main></body></html>",
     ]
     return "\n".join(parts) + "\n"

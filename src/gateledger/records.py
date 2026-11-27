@@ -4,7 +4,7 @@
 - run_start / run_end: 実行の始まりと終わり (終わりの状態は ok / blocked / error)
 - call: LLM の呼び出し 1 件 (頼んだモデル・応えたモデル・トークン・金額・理由)
 - stage: ステージの 1 回の試行 (入力と出力の指紋)
-- gate: ゲートの判定 1 件 (pass / fail / waived)
+- gate: ゲートの判定 1 件 (pass / fail / waived)。採点役のゲートは `judge` に採点役の判定を持つ
 """
 
 from __future__ import annotations
@@ -20,7 +20,8 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from .prices import Usage
 
 # なぜこの呼び出しをしたか。全部の呼び出しに付ける。
-# rejudge (採点のし直し) と fallback (別のモデルへの振り替え) は Judge と同じ週に使い始める。
+# rejudge = 前の判定が参考扱いで止める根拠に使えず、校正済みの採点役で採点し直した。
+# fallback (別のモデルへの振り替え) の記録はまだ書かない (README の「まだ入っていない物」)。
 Reason = Literal["initial", "repair", "rejudge", "fallback"]
 REASONS: tuple[Reason, ...] = ("initial", "repair", "rejudge", "fallback")
 
@@ -74,6 +75,7 @@ class CallRecord(_Record):
     cost_usd: float | None  # None は料金表に無いモデル。0 円とは書かない
     latency_ms: int
     stop_reason: str | None = None
+    gate: str | None = None  # 採点役の呼び出しの時、そのゲートの名前
 
     @property
     def mismatch(self) -> bool:
@@ -91,6 +93,37 @@ class StageRecord(_Record):
     status: Literal["ok", "error"]
 
 
+class CalibrationRef(BaseModel):
+    """判定を使った時点の校正 (採点役と人のラベルの一致)。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kappa: float | None  # None は κ を出せない (どちらかが全部同じ判定)
+    n: int  # 突き合わせたラベルの件数
+    at: str  # 校正した時刻
+
+
+class Judgment(BaseModel):
+    """採点役の判定。再利用の鍵は (rubric, judged_fp) で、モデルは鍵に入れず記録だけにする。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    rubric: str  # 基準の名前と版 (例 "supported@3f9a1c2e4b7d")
+    judged_fp: str  # 採点役に見せた物の指紋
+    model_requested: str
+    model_served: str
+    score: float | None = None
+    cost_usd: float | None = None  # この判定に払った金額。再利用した時は 0
+    reused_from: str | None = None  # 再利用した時、元の判定の run_id
+    saved_usd: float | None = None  # 再利用で払わずに済んだ金額 (元の判定の金額)
+    calibration: CalibrationRef | None  # None は校正していない
+    advisory_reason: str | None  # 止める根拠に使えない理由。None なら block のゲートで止められる
+
+    @property
+    def can_block(self) -> bool:
+        return self.advisory_reason is None
+
+
 class GateRecord(_Record):
     type: Literal["gate"] = "gate"
     stage: str
@@ -101,6 +134,7 @@ class GateRecord(_Record):
     verdict: Verdict
     findings: list[Finding] = []
     waive_reason: str | None = None
+    judge: Judgment | None = None  # 採点役のゲートだけが持つ
 
 
 class RunEnd(_Record):

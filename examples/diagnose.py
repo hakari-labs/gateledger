@@ -6,6 +6,8 @@
 見せたい所:
 - 回答の 1 回目は、根拠に無い引用を書く → 引用の照合 (repair) が落ち、指摘を渡して 1 回だけ直す
 - 警告文の引き継ぎ (record) は落ちても記録して進む
+- 採点役 (Sonnet 5.5) は「次の確認が引用に無い」と落とすが、人との一致をまだ測っていないので、
+  block のゲートでも止めずに「参考」として記録して進む
 - 要約は Sonnet 5.5 を頼んだのに Sonnet 5 が応える → 食い違いが記録に残る
 - 用語の点検は理由つきで免除 (waive) し、免除したことが記録に残る
 """
@@ -16,7 +18,7 @@ import json
 import sys
 from pathlib import Path
 
-from gateledger import FakeProvider, FakeReply, Gate, Ledger, Pipeline, PriceTable, Usage
+from gateledger import FakeProvider, FakeReply, Gate, Judge, Ledger, Pipeline, PriceTable, Usage
 from gateledger.report import render_html, render_svg, render_text, summarize
 
 HERE = Path(__file__).parent
@@ -73,6 +75,8 @@ def build(llm: FakeProvider, runs_dir: Path) -> Pipeline:
     pipe.gate("retrieve", Gate("evidence_found", check=lambda out, _: bool(out["evidence"]), on_fail="block"))
     pipe.gate("answer", Gate("quotes_exist", check=quotes_in_sources, on_fail="repair"))
     pipe.gate("answer", Gate("warnings_carried", check=warnings_carried, on_fail="record"))
+    supported = Judge(HERE / "rubrics" / "supported.md", model="claude-sonnet-5-5", view=lambda out, _: out["causes"])
+    pipe.gate("answer", Gate("supported", check=supported, on_fail="block"))
     pipe.gate("summarize", Gate("glossary", check=lambda out, _: True, on_fail="record"))
     pipe.waive("summarize", "glossary", "用語の辞書がまだ無い (週 2 に作る)")
     return pipe
@@ -111,12 +115,20 @@ def demo_replies() -> list[FakeReply]:
     fixed = {
         "causes": [{**cause, "evidence": [{"source_id": "DEMO-TM-01", "page": 12, "quote": "fuel filter clogged"}]}]
     }
+    unsupported = {
+        "verdict": "fail",
+        "score": 0.5,
+        "findings": [{"claim": "水抜きとエレメントの交換", "reason": "次の確認が引用に無い"}],
+    }
+    judged = FakeReply(json.dumps(unsupported, ensure_ascii=False), Usage(input=1_200, output=150))
     return [
         FakeReply(
             '{"terms": "engine cranks start fuel", "equipment": "standby generator"}', Usage(input=1_500, output=300)
         ),
         FakeReply(json.dumps(first, ensure_ascii=False), Usage(input=6_000, output=1_000)),
+        judged,  # 1 回目の回答を採点役が採点する
         FakeReply(json.dumps(fixed, ensure_ascii=False), Usage(input=2_200, output=1_000, cache_read=5_000)),
+        judged,  # 直した回答も、次の確認は引用に無いまま
         FakeReply(
             "燃料フィルターの詰まりが最も疑わしい。水抜きとエレメントの交換から確かめる。",
             Usage(input=1_800, output=400),
@@ -126,6 +138,8 @@ def demo_replies() -> list[FakeReply]:
 
 
 def main(runs_dir: Path = HERE / "runs", out_dir: Path = HERE.parent / "docs") -> str:
+    for old in runs_dir.glob("*.jsonl"):  # 毎回まっさらな台帳で回す (前の判定を再利用すると、偽物の応答の順がずれる)
+        old.unlink()
     pipe = build(FakeProvider(demo_replies()), runs_dir)
     result = pipe.run("非常用発電機のディーゼルエンジンがクランクするが掛からない")
     run = summarize(pipe.ledger.read(result.run_id))

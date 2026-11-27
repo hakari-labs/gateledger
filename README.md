@@ -1,6 +1,7 @@
 # gateledger
 
 多段の LLM パイプラインに、合否と料金の受領記録を残す。サーバー不要。
+頼んだモデルと応えたモデルを両方記録し、人との一致を測っていない採点役には止める権限を与えない。
 
 ![1 回の実行のレポート。上に合否・合計金額・やり直しの割合、その下に費用の内訳の棒、ステージごとの金額とゲートの合否の表](docs/report.svg)
 
@@ -19,7 +20,7 @@ uv sync --extra dev && uv run pytest   # 開発の検査 (CI は ruff・mypy --s
 鍵なしで動く完全な例は `examples/diagnose.py` (偽物の LLM で回す)。下は形だけを示す断片。
 
 ```python
-from gateledger import Gate, Ledger, Pipeline, PriceTable, AnthropicProvider
+from gateledger import Gate, Judge, Ledger, Pipeline, PriceTable, AnthropicProvider
 
 pipe = Pipeline("diagnose", ledger=Ledger("runs/"), prices=PriceTable.bundled("2026-11"), llm=AnthropicProvider())
 
@@ -30,7 +31,9 @@ def answer(ctx, evidence):
     return parse(ctx.llm.complete([{"role": "user", "content": prompt}]).text)
 
 
-pipe.gate("answer", Gate("quotes_exist", check=quotes_in_sources, on_fail="repair"))
+pipe.gate("answer", Gate("quotes_exist", check=quotes_in_sources, on_fail="repair"))  # 機械的な点検 (無料)
+supported = Judge("rubrics/supported.md", model="claude-sonnet-5-5", view=lambda out, _: out["causes"])
+pipe.gate("answer", Gate("supported", check=supported, on_fail="block"))  # 採点役 (校正するまでは記録だけ)
 
 result = pipe.run(evidence)  # result.output / result.verdicts / result.cost
 ```
@@ -45,6 +48,32 @@ result = pipe.run(evidence)  # result.output / result.verdicts / result.cost
 | 呼び出しごとに理由 | `initial` / `repair` / `rejudge` / `fallback`。理由別の金額が集計だけで出る |
 | 頼んだモデルと応えたモデルの両方 | 金額は応えたモデルの単価で出す。食い違いはレポートに出る |
 | 指紋 | ステージの入力と出力は、正規化した JSON の SHA-256 で記録する |
+| 機械的な点検が先 | 同じステージのゲートは、足した順にかかわらず機械的な点検を先に、採点役を後に掛ける。安い点検で止まった物に採点の料金を払わない |
+| 判定の再利用 | 鍵は「採点役に見せた物 (`view`) の指紋 + 基準の版」。モデルは鍵に入れず記録だけにするので、採点役を替えても前の判定を払わずに使う。再利用した判定は元の実行の id と、払わずに済んだ金額を持つ |
+| 基準の版 | 基準のファイルの中身の SHA-256 から作る (`supported@bf57b3922ae8`)。中身を直せば版が変わり、前の判定も校正も使われない。版の付け忘れが起きない |
+| 止める権限は校正済みの採点役だけ | 下の「採点役に止める権限を与える線」 |
+
+## 採点役に止める権限を与える線
+
+`on_fail="block"` のゲートでも、採点役の判定で止めるのは、次の 3 つを全部満たす時だけ。満たさない判定は「参考」として記録し (`advisory_reason` に理由)、止めずに進む。レポートでは「不合格 (参考)」と出る。
+
+| 条件 | 線 | 理由 |
+|---|---|---|
+| 人のラベルとの一致 | Cohen の κ が 0.6 以上 | Landis & Koch の区分で「かなりの一致 (0.61〜0.80)」の下の端。偶然の一致を除いて、人と 6 割以上そろう採点役でなければ、止めた理由を人に説明できない |
+| ラベルの件数 | 100 件以上 | 一致率 0.85・偶然の一致 0.5 の時、κ の 95% 区間は 100 件で約 ±0.14、50 件では約 ±0.2 で、0.6 と 0.4 (中程度) の区別が付かない |
+| 応えたモデル | 頼んだモデルと同じ | 校正して止める役を任せたのは頼んだ採点役。上限や障害で別のモデルが応えた判定に、その権限は移さない (応えたモデルに校正があっても同じ) |
+
+- κ と件数は「基準の版 × 応えたモデル」の組ごとに測り、判定の記録に、その時点の κ と件数を残す。
+- 線は引数で下げられない (ゲートを飛ばす引数を作らないのと同じ理由)。値は `gateledger.MIN_KAPPA` と `MIN_LABELS`。
+- block のゲートで、前の判定が参考扱いしか無く、頼む採点役が校正済みなら、払って採点し直す (理由 `rejudge`)。頼む採点役も未校正なら、採点し直しても参考のままなので、前の判定を使う。
+- 限界: ラベルを付けるのが 1 人なら、測れるのは「その人との一致」。κ の区間 (ラベルの単位で引き直すブートストラップ) も出すので、件数と一緒に見る。
+
+校正は、人が付けたラベルの JSONL を台帳の判定と突き合わせて測る。1 行に `{"judged_fp": "sha256:…", "human": "pass"}` (`human` は人の判定で `pass` か `fail`)。台帳に判定の無いラベルが 1 件でもあれば止める。
+
+```bash
+gateledger calibrate rubrics/supported.md labels.jsonl --model claude-sonnet-5-5 --dir runs
+# 件数・一致率・κ と 95% 区間・混同行列・止める権限の有無を出し、runs/calibration/calibrations.jsonl に追記する
+```
 
 ## 作らない物
 
@@ -63,7 +92,7 @@ result = pipe.run(evidence)  # result.output / result.verdicts / result.cost
 
 ## 記録の形
 
-正本は実行ごとに 1 つの JSONL (`runs/<run_id>.jsonl`)。1 行 1 件で、種類は `run_start` / `call` / `stage` / `gate` / `run_end`。
+正本は実行ごとに 1 つの JSONL (`runs/<run_id>.jsonl`)。1 行 1 件で、種類は `run_start` / `call` / `stage` / `gate` / `run_end`。採点役の呼び出しは `call` に `gate` が付き、採点役のゲートの `gate` は `judge` に判定を持つ。
 
 ```json
 {"type":"call","run_id":"20261127T091403512Z-7f3a","stage":"answer","attempt":2,"reason":"repair",
@@ -72,6 +101,12 @@ result = pipe.run(evidence)  # result.output / result.verdicts / result.cost
 {"type":"gate","run_id":"20261127T091403512Z-7f3a","stage":"answer","gate":"quotes_exist","on_fail":"repair",
  "attempt":1,"artifact_fp":"sha256:9c1e…","verdict":"fail",
  "findings":[{"cause":"燃料フィルターの詰まり","quote":"Fuel filter clogged with water","reason":"出典に無い引用"}]}
+{"type":"gate","run_id":"20261127T091403512Z-7f3a","stage":"answer","gate":"supported","on_fail":"block",
+ "attempt":2,"artifact_fp":"sha256:41d0…","verdict":"fail",
+ "findings":[{"claim":"水抜きとエレメントの交換","reason":"次の確認が引用に無い"}],
+ "judge":{"rubric":"supported@bf57b3922ae8","judged_fp":"sha256:7a2b…",
+  "model_requested":"claude-sonnet-5-5","model_served":"claude-sonnet-5-5","score":0.5,"cost_usd":0.0039,
+  "reused_from":null,"saved_usd":null,"calibration":null,"advisory_reason":"校正なし (人のラベルとの一致を測っていない)"}}
 ```
 
 ## なぜこの形なのか (実運用で起きた事)
@@ -90,11 +125,11 @@ result = pipe.run(evidence)  # result.output / result.verdicts / result.cost
 | 流し直しのたびに同じ依頼文が送られていたが、なぜ送ったかが残っておらず、無駄が見つけられなかった | すべての呼び出しに理由 (初回・差し戻し・キャッシュの外れとその原因) を付ける |
 | 段ごとに使うモデルを決める表と、費用を抑える設定への切り替えを運用している。替えた時に質が保たれたかは、別の記録を突き合わせて見ていた | ステージごとのモデルは設定で替えられるようにし、質と金額を同じ記録から同じ表に出す |
 
-## いまの範囲 (v0.0.1・週 1)
+## いまの範囲 (v0.0.1・週 3)
 
-入っている物: Stage・Ledger (JSONL)・料金表・機械的なゲート (`block` / `repair` / `record` / `waive`)・`gateledger report` (端末の表・SVG・HTML)・LLM の受け口 (偽物と Anthropic の SDK)。
+入っている物: Stage・Ledger (JSONL)・料金表・機械的なゲート (`block` / `repair` / `record` / `waive`)・採点役 (`Judge`) と判定の再利用・校正 (`gateledger calibrate`)・`gateledger report` (端末の表・SVG・HTML)・LLM の受け口 (偽物と Anthropic の SDK)。
 
-まだ入っていない物: 採点役 (`Judge`) と判定の再利用・校正 (`calibrate`)・既にあるオーケストレーターの中で記録とゲートだけを使う `with ledger.stage(...)`・振り替えの前後を分けた記録 (理由 `fallback`。いまは応えたモデルの単価で合計を計算する近似)・SQLite の索引・`cost` と `watch` のコマンド・OpenTelemetry への出口。
+まだ入っていない物: 既にあるオーケストレーターの中で記録とゲートだけを使う `with ledger.stage(...)`・振り替えの前後を分けた記録 (理由 `fallback`。いまは応えたモデルの単価で合計を計算する近似)・SQLite の索引 (判定の再利用は、いまは台帳の JSONL を読んで引く)・`cost` と `watch` のコマンド・OpenTelemetry への出口。
 
 ## ライセンス
 

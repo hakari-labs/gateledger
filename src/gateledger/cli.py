@@ -1,4 +1,4 @@
-"""コマンドの入口。週 1 は `gateledger report` だけ。"""
+"""コマンドの入口。`gateledger report` (1 回の実行) と `gateledger calibrate` (採点役と人の一致)。"""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import argparse
 import sys
 from pathlib import Path
 
+from .calibration import MIN_KAPPA, MIN_LABELS, Calibration
+from .judge import Rubric
 from .ledger import Ledger
 from .report import render_html, render_svg, render_text, summarize
 
@@ -18,9 +20,19 @@ def main(argv: list[str] | None = None) -> int:
     report.add_argument("--dir", default="runs", help="記録の置き場 (既定: runs)")
     report.add_argument("--svg", type=Path, help="README に貼る画像の書き出し先")
     report.add_argument("--html", type=Path, help="表つきの頁の書き出し先")
+    cal = sub.add_parser("calibrate", help="採点役の判定と人のラベルの一致 (一致率・κ・混同行列) を測って記録する")
+    cal.add_argument("rubric", type=Path, help="基準のファイル (版は中身から決まる)")
+    cal.add_argument("labels", type=Path, help="人のラベルの JSONL (1 行に judged_fp と human = pass / fail)")
+    cal.add_argument("--model", required=True, help="校正する採点役 (応えたモデル)")
+    cal.add_argument("--dir", default="runs", help="記録の置き場 (既定: runs)")
     args = parser.parse_args(argv)
 
     ledger = Ledger(args.dir)
+    if args.command == "calibrate":
+        result = ledger.calibrate(Rubric.load(args.rubric).id, args.model, args.labels)
+        sys.stdout.write(render_calibration(result))
+        print(f"記録: {ledger.calibrations_path}")
+        return 0
     try:
         run = summarize(ledger.read(args.run_id or ledger.latest()))
     except FileNotFoundError as e:
@@ -32,6 +44,29 @@ def main(argv: list[str] | None = None) -> int:
             path.write_text(render(run), encoding="utf-8")
             print(f"書き出し: {path}")
     return 0
+
+
+def render_calibration(c: Calibration) -> str:
+    ci = f" [{c.kappa_ci[0]:.2f}, {c.kappa_ci[1]:.2f}]" if c.kappa_ci else ""
+    kappa = "出せない" if c.kappa is None else f"{c.kappa:.2f}{ci}"
+    m = c.confusion
+    power = "あり" if c.shortfall is None else f"なし ({c.shortfall})"
+    return (
+        "\n".join(
+            [
+                f"校正  基準 {c.rubric}  採点役 {c.model}",
+                f"件数 {c.n}  一致率 {c.agreement:.0%}  κ {kappa}",
+                "",
+                "混同行列 (行 = 人・列 = 採点役)",
+                "          pass   fail",
+                f"  pass  {m['pass']['pass']:5d}  {m['pass']['fail']:5d}",
+                f"  fail  {m['fail']['pass']:5d}  {m['fail']['fail']:5d}",
+                "",
+                f"止める権限 (κ {MIN_KAPPA} 以上・{MIN_LABELS} 件以上): {power}",
+            ]
+        )
+        + "\n"
+    )
 
 
 if __name__ == "__main__":
