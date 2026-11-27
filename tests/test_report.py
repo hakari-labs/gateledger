@@ -98,3 +98,19 @@ def test_止まった実行は上の段に停止と止めたゲートが出る(m
         pipe.run("q")
     svg = render_svg(summarize(pipe.ledger.read(pipe.ledger.latest())))
     assert "停止" in svg and "a / is_good で停止" in svg and "不合格 (停止)" in svg
+
+
+def test_やり直しの理由が小さく並んでも棒の下の名前は重ならない():
+    import itertools
+    import re
+
+    from gateledger.report import _bar_labels, _text_w
+
+    parts = {"initial": 0.93, "repair": 0.03, "rejudge": 0.02, "fallback": 0.02}
+    svg = _bar_labels(32.0, 100, 736.0, parts, sum(parts.values()))
+    items = re.findall(r'<text x="([\d.]+)"[^>]*>([^<]+)</text>', svg)
+    assert len(items) == 4
+    spans = [(float(x), float(x) + _text_w(t, 13, 0.62)) for x, t in items]
+    for (_, end), (start, _) in itertools.pairwise(spans):
+        assert end <= start  # 左から順に、前の名前の右端が次の左端より左にある
+    assert spans[-1][1] <= 32.0 + 736.0  # 右端を越えない

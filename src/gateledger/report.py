@@ -437,19 +437,24 @@ def _bar(x: float, y: float, width: float, height: float, parts: dict[str, float
 
 
 def _bar_labels(x: float, y: float, width: float, parts: dict[str, float], total: float) -> str:
-    """棒の下に、各区切りの左端にそろえて名前と金額を書く。重なる時は右へ送る。"""
-    out = []
-    cursor, prev_end = x, x - 16.0
+    """棒の下に、各区切りの左端にそろえて名前と金額を書く。重なる時は右端から詰める。"""
+    labels: list[tuple[str, str]] = []  # (文字, 理由)
+    lefts: list[float] = []
+    cursor = x
     for reason, cost in parts.items():
         if cost <= 0:
             continue
-        label = f"{REASON_LABELS[reason]} {_usd(cost)}"
-        w = _text_w(label, 13, 0.62)
-        lx = min(max(cursor, prev_end + 16), x + width - w)
+        labels.append((f"{REASON_LABELS[reason]} {_usd(cost)}", reason))
+        lefts.append(cursor)
+        cursor += width * cost / total
+    limit = x + width
+    for i in range(len(labels) - 1, -1, -1):  # 右端から詰める。自分の右隣の名前に重ならないようにする
+        lefts[i] = min(lefts[i], limit - _text_w(labels[i][0], 13, 0.62))
+        limit = lefts[i] - 16
+    out = []
+    for lx, (label, reason) in zip(lefts, labels, strict=True):
         cls = "t2" if reason == "initial" else "warn"
         out.append(f'<text x="{lx:.1f}" y="{y}" font-size="13" class="{cls}">{_x(label)}</text>')
-        prev_end = lx + w
-        cursor += width * cost / total
     return "".join(out)
 
 
@@ -617,16 +622,17 @@ _HTML_STYLE = f"""
 :root[data-theme="dark"]{{--bg:#161616;--text:#ededed;--muted:#a3a3a3;--rule:#333333;--head:#1f1f1f;--warn:#f0883e;
 --stop:#f85149}}
 body{{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 {_SANS}}}
-main{{max-width:800px;margin:0 auto;padding:24px 16px 48px}}
+main{{max-width:1040px;margin:0 auto;padding:24px 16px 48px}}
 h1{{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}}
-svg{{width:100%;height:auto;display:block}}
+svg{{width:100%;max-width:800px;height:auto;display:block}}
 h2{{font-size:15px;margin:32px 0 8px}}
 .scroll{{overflow-x:auto}}.scroll:focus-visible{{outline:2px solid var(--text);outline-offset:2px}}
 table{{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}}
 th,td{{padding:6px 10px;border-bottom:1px solid var(--rule);text-align:left;white-space:nowrap;vertical-align:top}}
 th{{background:var(--head);font-weight:600;color:var(--muted)}}
 td.n{{text-align:right}}td.wrap{{white-space:normal;min-width:16em}}
-.mono{{font-family:{_MONO};font-size:13px}}.warn{{color:var(--warn)}}.stop{{color:var(--stop)}}
+td.mono{{font-family:{_MONO};font-size:13px}}.warn{{color:var(--warn)}}.stop{{color:var(--stop)}}
+.reason{{margin:12px 0 0;overflow-wrap:anywhere}}
 """
 
 Cell = str | tuple[str, str]  # 文字か (文字, class)
@@ -684,13 +690,18 @@ def render_html(run: RunSummary) -> str:
         f"<title>{_x(run.pipeline)} 実行レポート</title><style>{_HTML_STYLE}</style></head>",
         f"<body><main><h1>{_x(run.pipeline)} 実行レポート ({_x(run.run_id)})</h1>",
         render_svg(run),
+        *([f'<p class="stop reason">止まった理由: {_x(run.error)}</p>'] if run.error else []),
         "<h2>ゲート</h2>",
-        _table(
-            "ゲートの表",
-            ["結果", "ステージ", "ゲート", "落ちた時", "試行ごとの判定", "指摘・免除の理由"],
-            gates,
-            set(),
-            wrap=5,
+        (
+            _table(
+                "ゲートの表",
+                ["結果", "ステージ", "ゲート", "落ちた時", "試行ごとの判定", "指摘・免除の理由"],
+                gates,
+                set(),
+                wrap=5,
+            )
+            if gates
+            else "<p>ゲートなし</p>"
         ),
         "<h2>呼び出し</h2>",
         _table(
