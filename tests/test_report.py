@@ -1,17 +1,19 @@
 import xml.etree.ElementTree as ET
 
 import pytest
+from conftest import reply
 
-from gateledger import Gate
+from gateledger import Gate, GateBlocked, UnknownModelError
 from gateledger.cli import main
 from gateledger.report import render_html, render_svg, render_text, summarize
 
-from conftest import reply
-
 
 def run_with_repair_and_mismatch(make_pipe):
-    pipe = make_pipe(reply("bad", inp=1_000_000, out=0), reply("good", inp=500_000, out=0),
-                     reply("sum", inp=1_000_000, out=0, served="claude-sonnet-5"))
+    pipe = make_pipe(
+        reply("bad", inp=1_000_000, out=0),
+        reply("good", inp=500_000, out=0),
+        reply("sum", inp=1_000_000, out=0, served="claude-sonnet-5"),
+    )
 
     @pipe.stage("answer", model="claude-opus-5-5")
     def answer(ctx, x):
@@ -34,7 +36,7 @@ def test_理由別とステージ別の金額(make_pipe):
     answer, summary = run.stages
     assert answer.cost_by_reason == pytest.approx({"initial": 4.0, "repair": 2.0})
     assert answer.attempts == 2
-    assert [g.label for g in answer.gates] == ["直して合格"]
+    assert [g.label for g in answer.gates] == ["直して合格 (1 回)"]
     assert summary.mismatched and summary.served == ["claude-sonnet-5"]
 
 
@@ -66,3 +68,33 @@ def test_例のパイプラインが回る(tmp_path):
     spec.loader.exec_module(module)
     module.main(runs_dir=tmp_path / "runs", out_dir=tmp_path / "docs")
     assert (tmp_path / "docs" / "report.svg").exists()
+
+
+def test_金額を出せない呼び出しは0円と書かない(make_pipe):
+    pipe = make_pipe(reply(served="claude-imaginary-9"))
+
+    @pipe.stage("a", model="claude-opus-5-5")
+    def a(ctx, x):
+        return ctx.llm.complete([{"role": "user", "content": x}]).text
+
+    with pytest.raises(UnknownModelError):
+        pipe.run("q")
+    run = summarize(pipe.ledger.read(pipe.ledger.latest()))
+    assert run.stages[0].cost is None
+    text, svg = render_text(run), render_svg(run)
+    assert "$0.0000" not in text and "$0.0000" not in svg
+    assert ">?</text>" in svg  # ステージの金額も合計も「?」
+
+
+def test_止まった実行は上の段に停止と止めたゲートが出る(make_pipe):
+    pipe = make_pipe(reply("bad"))
+
+    @pipe.stage("a", model="claude-haiku-5-5")
+    def a(ctx, x):
+        return ctx.llm.complete([{"role": "user", "content": x}]).text
+
+    pipe.gate("a", Gate("is_good", check=lambda out, _: out == "good", on_fail="block"))
+    with pytest.raises(GateBlocked):
+        pipe.run("q")
+    svg = render_svg(summarize(pipe.ledger.read(pipe.ledger.latest())))
+    assert "停止" in svg and "a / is_good で停止" in svg and "不合格 (停止)" in svg

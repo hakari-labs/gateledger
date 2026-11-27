@@ -10,13 +10,13 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from .gate import Gate, GateBlocked
 from .ledger import Ledger, RunWriter
 from .prices import PriceTable, UnknownModelError, Usage
 from .providers import Completion, Provider
-from .records import CallRecord, Finding, GateRecord, Reason, StageRecord, fingerprint
+from .records import CallRecord, Finding, GateRecord, Reason, StageRecord, Verdict, fingerprint
 
 StageFn = Callable[["StageContext", Any], Any]
 
@@ -49,7 +49,10 @@ class RecordedLLM:
     def complete(self, messages: list[dict[str, Any]], *, model: str | None = None, **kwargs: Any) -> Completion:
         model = model or self._ctx.model
         if model is None:
-            raise ValueError(f"ステージ {self._ctx.stage!r} にモデルがありません。stage(model=...) か model= で渡してください")
+            raise ValueError(
+                f"ステージ {self._ctx.stage!r} にモデルがありません。stage(model=...) か model= で渡してください"
+            )
+        self._ctx._prices.require(model)  # 料金表に無いモデルは、払う前にエラー
         started = time.perf_counter()
         completion = self._provider.complete(model, messages, **kwargs)
         self._ctx.record_call(
@@ -59,6 +62,11 @@ class RecordedLLM:
             latency_ms=_ms_since(started),
             stop_reason=completion.stop_reason,
         )
+        if completion.stop_reason == "refusal":  # 記録を書いた後なので、払ったトークンは残る
+            raise RuntimeError(
+                f"ステージ {self._ctx.stage!r} の呼び出しが {completion.model_served} に断られました (stop_reason=refusal)。"
+                "本文は空です。依頼文を見直すか、振り替え (fallbacks) のあるモデルを使ってください"
+            )
         return completion
 
 
@@ -212,7 +220,9 @@ class Pipeline:
             self._check(writer, st, output, stage_input, 2, verdicts)  # 残った指摘は記録して進む
         return output
 
-    def _attempt(self, writer: RunWriter, st: _Stage, stage_input: Any, attempt: int, findings: list) -> Any:
+    def _attempt(
+        self, writer: RunWriter, st: _Stage, stage_input: Any, attempt: int, findings: list[dict[str, Any]]
+    ) -> Any:
         ctx = StageContext(
             writer=writer,
             prices=self.prices,
@@ -223,16 +233,26 @@ class Pipeline:
             findings=findings,
         )
         started = time.perf_counter()
-        record = dict(run_id=writer.run_id, stage=st.name, attempt=attempt, model=st.model)
         input_fp = fingerprint(stage_input)
+
+        def stage_record(output_fp: str | None, status: Literal["ok", "error"]) -> StageRecord:
+            return StageRecord(
+                run_id=writer.run_id,
+                stage=st.name,
+                attempt=attempt,
+                model=st.model,
+                input_fp=input_fp,
+                output_fp=output_fp,
+                latency_ms=_ms_since(started),
+                status=status,
+            )
+
         try:
             output = st.fn(ctx, stage_input)
         except Exception:
-            writer.write(StageRecord(**record, input_fp=input_fp, output_fp=None,
-                                     latency_ms=_ms_since(started), status="error"))
+            writer.write(stage_record(None, "error"))
             raise
-        writer.write(StageRecord(**record, input_fp=input_fp, output_fp=fingerprint(output),
-                                 latency_ms=_ms_since(started), status="ok"))
+        writer.write(stage_record(fingerprint(output), "ok"))
         return output
 
     def _check(
@@ -242,13 +262,23 @@ class Pipeline:
         artifact_fp = fingerprint(output)
         failed: list[tuple[Gate, list[Finding]]] = []
         for g in st.gates:
-            base = dict(run_id=writer.run_id, stage=st.name, gate=g.name, on_fail=g.on_fail,
-                        attempt=attempt, artifact_fp=artifact_fp)
-            if g.name in st.waivers:
-                record = GateRecord(**base, verdict="waived", waive_reason=st.waivers[g.name])
-            else:
+            waive_reason = st.waivers.get(g.name)
+            findings: list[Finding] = []
+            verdict: Verdict = "waived"
+            if waive_reason is None:
                 ok, findings = g.evaluate(output, stage_input)
-                record = GateRecord(**base, verdict="pass" if ok else "fail", findings=findings)
+                verdict = "pass" if ok else "fail"
+            record = GateRecord(
+                run_id=writer.run_id,
+                stage=st.name,
+                gate=g.name,
+                on_fail=g.on_fail,
+                attempt=attempt,
+                artifact_fp=artifact_fp,
+                verdict=verdict,
+                findings=findings,
+                waive_reason=waive_reason,
+            )
             writer.write(record)
             verdicts.append(record)
             if record.verdict == "fail":

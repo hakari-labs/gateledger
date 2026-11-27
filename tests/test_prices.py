@@ -1,9 +1,8 @@
 import pytest
+from conftest import reply
 
 from gateledger import Ledger, Pipeline, PriceTable, UnknownModelError, Usage
 from gateledger.records import CallRecord, RunEnd
-
-from conftest import reply
 
 
 def test_単価どおりに金額を出す(prices):

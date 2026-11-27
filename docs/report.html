@@ -1,112 +1,98 @@
 <!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>実行のレポート</title><style>
-:root{--bg:#ffffff;--text:#191919;--muted:#666666;--rule:#e2e2e2;--head:#f7f7f7}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#191919;--text:#efefef;--muted:#9c9c9c;--rule:#383838;--head:#222222}}
-:root[data-theme="dark"]{--bg:#191919;--text:#efefef;--muted:#9c9c9c;--rule:#383838;--head:#222222}
-body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 "Hiragino Sans","Noto Sans JP","Yu Gothic UI",system-ui,sans-serif}
-main{max-width:960px;margin:0 auto;padding:24px 16px 48px}
-svg{max-width:100%;height:auto;display:block}
+<title>diagnose 実行レポート</title><style>
+:root{--bg:#ffffff;--text:#191919;--muted:#5c5c5c;--rule:#d9d9d9;--head:#f6f6f6;--warn:#bc4c00;--stop:#cf222e}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161616;--text:#ededed;--muted:#a3a3a3;
+--rule:#333333;--head:#1f1f1f;--warn:#f0883e;--stop:#f85149}}
+:root[data-theme="dark"]{--bg:#161616;--text:#ededed;--muted:#a3a3a3;--rule:#333333;--head:#1f1f1f;--warn:#f0883e;
+--stop:#f85149}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 -apple-system,"Segoe UI","Helvetica Neue","Noto Sans","Liberation Sans",Arial,"Hiragino Sans","Noto Sans JP","Noto Sans CJK JP","Yu Gothic UI",Meiryo,sans-serif}
+main{max-width:800px;margin:0 auto;padding:24px 16px 48px}
+h1{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+svg{width:100%;height:auto;display:block}
 h2{font-size:15px;margin:32px 0 8px}
-.scroll{overflow-x:auto}
+.scroll{overflow-x:auto}.scroll:focus-visible{outline:2px solid var(--text);outline-offset:2px}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
-th,td{padding:6px 10px;border-bottom:1px solid var(--rule);text-align:left;white-space:nowrap}
+th,td{padding:6px 10px;border-bottom:1px solid var(--rule);text-align:left;white-space:nowrap;vertical-align:top}
 th{background:var(--head);font-weight:600;color:var(--muted)}
-td.n{text-align:right}td.wrap{white-space:normal}
+td.n{text-align:right}td.wrap{white-space:normal;min-width:16em}
+.mono{font-family:ui-monospace,"SF Mono","Cascadia Mono",Consolas,"Liberation Mono",Menlo,monospace;font-size:13px}.warn{color:var(--warn)}.stop{color:var(--stop)}
 </style></head>
-<body><main>
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="532" viewBox="0 0 960 532" role="img" aria-labelledby="title desc">
-<title id="title">gateledger レポート: diagnose (20261127T092446Z-8e1f)</title>
-<desc id="desc">ステージごとのトークン・金額・ゲートの合否。合計 $0.0817。</desc>
+<body><main><h1>diagnose 実行レポート (20261127T113808684Z-83b2)</h1>
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="550" viewBox="0 0 800 550" role="img" aria-labelledby="title desc">
+<title id="title">gateledger 実行レポート: diagnose (20261127T113808684Z-83b2)</title>
+<desc id="desc">diagnose の実行 20261127T113808684Z-83b2。通過。合計 $0.0817、うちやり直し 36%。ステージ 4 段の金額とゲートの合否。</desc>
 <style>
-.bg{fill:#ffffff}.card{fill:#f7f7f7;stroke:#e2e2e2}.track{fill:#e6e6e6}
-.t1{fill:#191919}.t2{fill:#666666}.rule{stroke:#e2e2e2}.arrow{stroke:#9c9c9c}
-.r-initial{fill:#257de0}.r-repair{fill:#f47230}.r-rejudge{fill:#00b894}.r-fallback{fill:#f2a600}
-.good{fill:#0aac23}.warning{fill:#fbb315}.critical{fill:#dc3c3d}.neutral{fill:#9c9c9c}
-.glyph{fill:#ffffff}.glyph-dark{fill:#191919}.gap{stroke:#ffffff}
-text{font-family:"Hiragino Sans","Noto Sans JP","Yu Gothic UI",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.bg{fill:#ffffff;stroke:#d9d9d9}.rule{stroke:#d9d9d9}.track{fill:#e6e6e6}
+.t1{fill:#191919}.t2{fill:#5c5c5c}.ok{fill:#1a7f37}.warn{fill:#bc4c00}.stop{fill:#cf222e}
+.b-initial{fill:#3d3d3d}.b-repair{fill:#d9480f}.b-rejudge{fill:#9a3412}.b-fallback{fill:#f59e6b}
+.gap,.knock{stroke:#ffffff}.dot{fill:#ffffff}.quiet{stroke:#5c5c5c}
+text{font-family:-apple-system,"Segoe UI","Helvetica Neue","Noto Sans","Liberation Sans",Arial,"Hiragino Sans","Noto Sans JP","Noto Sans CJK JP","Yu Gothic UI",Meiryo,sans-serif;font-variant-numeric:tabular-nums}.mono{font-family:ui-monospace,"SF Mono","Cascadia Mono",Consolas,"Liberation Mono",Menlo,monospace}
 @media (prefers-color-scheme:dark){
-.bg{fill:#191919}.card{fill:#222222;stroke:#383838}.track{fill:#383838}
-.t1{fill:#efefef}.t2{fill:#9c9c9c}.rule{stroke:#383838}.arrow{stroke:#666666}
-.r-initial{fill:#338ced}.r-repair{fill:#e76624}.r-rejudge{fill:#00a888}.r-fallback{fill:#d28e05}
-.gap{stroke:#191919}}
+.bg{fill:#161616;stroke:#333333}.rule{stroke:#333333}.track{fill:#2e2e2e}
+.t1{fill:#ededed}.t2{fill:#a3a3a3}.ok{fill:#3fb950}.warn{fill:#f0883e}.stop{fill:#f85149}
+.b-initial{fill:#6b6b6b}.b-repair{fill:#f0883e}.b-rejudge{fill:#ffb77a}.b-fallback{fill:#b4541c}
+.gap,.knock{stroke:#161616}.dot{fill:#161616}.quiet{stroke:#a3a3a3}}
 </style>
-<rect width="960" height="532" class="bg"/>
-<text x="32" y="40" font-size="12" letter-spacing="0.08em" class="t2">GATELEDGER · 実行のレポート</text>
-<text x="32" y="70" font-size="24" font-weight="700" class="t1">diagnose</text>
-<text x="32" y="92" font-size="12" class="t2">実行 20261127T092446Z-8e1f · 状態 ok · 料金表 2026-11-03</text>
-<text x="928" y="68" font-size="32" font-weight="700" text-anchor="end" class="t1">$0.0817</text>
-<text x="928" y="92" font-size="12" text-anchor="end" class="t2">合計 (USD) · 入力 11.5k / 出力 2.7k / キャッシュ読 5.0k</text>
-<rect x="32.0" y="112" width="201.5" height="284" rx="10" class="card"/>
-<text x="48.0" y="142" font-size="11" class="t2">01</text><text x="72.0" y="142" font-size="15" font-weight="700" class="t1">normalize</text>
-<text x="48.0" y="164" font-size="11.5" class="t2">claude-haiku-5-5</text>
-<text x="48.0" y="216" font-size="24" font-weight="700" class="t1">$0.0003</text>
-<rect x="48.0" y="230" width="169.5" height="8" rx="4.0" class="track"/><clipPath id="clip-75674485"><rect x="48.0" y="230" width="169.5" height="8" rx="4.0"/></clipPath><g clip-path="url(#clip-75674485)"><rect x="48.00" y="230" width="0.62" height="8" class="r-initial"><title>初回 $0.0003</title></rect><line x1="48.62" y1="230" x2="48.62" y2="238" class="gap" stroke-width="2"/></g>
-<text x="48.0" y="254" font-size="11.5" class="t2">全体の 0%</text>
-<text x="48.0" y="272" font-size="11.5" class="t2">入力 1.5k · 出力 300</text>
-<text x="48.0" y="288" font-size="11.5" class="t2">キャッシュ読 0 · 書 0</text>
-<line x1="48.0" y1="302" x2="217.5" y2="302" class="rule"/>
-<text x="48.0" y="326" font-size="11.5" class="t2">ゲートなし</text>
-<rect x="263.5" y="112" width="201.5" height="284" rx="10" class="card"/>
-<path d="M243.5 146 L251.5 152 L243.5 158" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="arrow"/>
-<text x="279.5" y="142" font-size="11" class="t2">02</text><text x="303.5" y="142" font-size="15" font-weight="700" class="t1">retrieve</text>
-<text x="279.5" y="164" font-size="11.5" class="t2">LLM なし</text>
-<text x="279.5" y="216" font-size="24" font-weight="700" class="t1">$0.0000</text>
-<rect x="279.5" y="230" width="169.5" height="8" rx="4.0" class="track"/><clipPath id="clip-6087615"><rect x="279.5" y="230" width="169.5" height="8" rx="4.0"/></clipPath><g clip-path="url(#clip-6087615)"></g>
-<text x="279.5" y="254" font-size="11.5" class="t2">全体の 0%</text>
-<text x="279.5" y="272" font-size="11.5" class="t2">入力 0 · 出力 0</text>
-<text x="279.5" y="288" font-size="11.5" class="t2">キャッシュ読 0 · 書 0</text>
-<line x1="279.5" y1="302" x2="449.0" y2="302" class="rule"/>
-<g><title>evidence_found: 合格 [block]</title>
-<circle cx="286.5" cy="322" r="7" class="good"/><text x="286.5" y="325.5" font-size="10" font-weight="700" text-anchor="middle" class="glyph">✓</text>
-<text x="299.5" y="326" font-size="12" font-weight="600" class="t1">evidence_found</text>
-<text x="299.5" y="342" font-size="11" class="t2">合格 · block</text></g>
-<rect x="495.0" y="112" width="201.5" height="284" rx="10" class="card"/>
-<path d="M475.0 146 L483.0 152 L475.0 158" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="arrow"/>
-<text x="511.0" y="142" font-size="11" class="t2">03</text><text x="535.0" y="142" font-size="15" font-weight="700" class="t1">answer</text>
-<text x="511.0" y="164" font-size="11.5" class="t2">claude-opus-5-5</text>
-<text x="511.0" y="216" font-size="24" font-weight="700" class="t1">$0.0738</text>
-<rect x="511.0" y="230" width="169.5" height="8" rx="4.0" class="track"/><clipPath id="clip-39762519"><rect x="511.0" y="230" width="169.5" height="8" rx="4.0"/></clipPath><g clip-path="url(#clip-39762519)"><rect x="511.00" y="230" width="91.29" height="8" class="r-initial"><title>初回 $0.0440</title></rect><line x1="602.29" y1="230" x2="602.29" y2="238" class="gap" stroke-width="2"/><rect x="602.29" y="230" width="61.82" height="8" class="r-repair"><title>直し $0.0298</title></rect><line x1="664.11" y1="230" x2="664.11" y2="238" class="gap" stroke-width="2"/></g>
-<text x="511.0" y="254" font-size="11.5" class="t2">全体の 90% · 試行 2 回</text>
-<text x="511.0" y="272" font-size="11.5" class="t2">入力 8.2k · 出力 2.0k</text>
-<text x="511.0" y="288" font-size="11.5" class="t2">キャッシュ読 5.0k · 書 0</text>
-<line x1="511.0" y1="302" x2="680.5" y2="302" class="rule"/>
-<g><title>quotes_exist: 直して合格 [repair]</title>
-<circle cx="518.0" cy="322" r="7" class="good"/><text x="518.0" y="325.5" font-size="10" font-weight="700" text-anchor="middle" class="glyph">✓</text>
-<text x="531.0" y="326" font-size="12" font-weight="600" class="t1">quotes_exist</text>
-<text x="531.0" y="342" font-size="11" class="t2">直して合格 · repair</text></g>
-<g><title>warnings_carried: 不合格・記録のみ [record]</title>
-<circle cx="518.0" cy="360" r="7" class="warning"/><text x="518.0" y="363.5" font-size="10" font-weight="700" text-anchor="middle" class="glyph-dark">!</text>
-<text x="531.0" y="364" font-size="12" font-weight="600" class="t1">warnings_carried</text>
-<text x="531.0" y="380" font-size="11" class="t2">不合格・記録のみ · record</text></g>
-<rect x="726.5" y="112" width="201.5" height="284" rx="10" class="card"/>
-<path d="M706.5 146 L714.5 152 L706.5 158" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="arrow"/>
-<text x="742.5" y="142" font-size="11" class="t2">04</text><text x="766.5" y="142" font-size="15" font-weight="700" class="t1">summarize</text>
-<text x="742.5" y="164" font-size="11.5" class="t2"><tspan>頼んだ claude-sonnet-5-5</tspan></text>
-<circle cx="748.5" cy="177" r="7" class="warning"/><text x="748.5" y="180.5" font-size="10" font-weight="700" text-anchor="middle" class="glyph-dark">!</text>
-<text x="760.5" y="181" font-size="11.5" font-weight="700" class="t1">応えた claude-sonnet-5</text>
-<text x="742.5" y="216" font-size="24" font-weight="700" class="t1">$0.0076</text>
-<rect x="742.5" y="230" width="169.5" height="8" rx="4.0" class="track"/><clipPath id="clip-47195384"><rect x="742.5" y="230" width="169.5" height="8" rx="4.0"/></clipPath><g clip-path="url(#clip-47195384)"><rect x="742.50" y="230" width="15.77" height="8" class="r-initial"><title>初回 $0.0076</title></rect><line x1="758.27" y1="230" x2="758.27" y2="238" class="gap" stroke-width="2"/></g>
-<text x="742.5" y="254" font-size="11.5" class="t2">全体の 9%</text>
-<text x="742.5" y="272" font-size="11.5" class="t2">入力 1.8k · 出力 400</text>
-<text x="742.5" y="288" font-size="11.5" class="t2">キャッシュ読 0 · 書 0</text>
-<line x1="742.5" y1="302" x2="912.0" y2="302" class="rule"/>
-<g><title>glossary: 免除 [record]</title>
-<circle cx="749.5" cy="322" r="7" class="neutral"/><text x="749.5" y="325.5" font-size="10" font-weight="700" text-anchor="middle" class="glyph">–</text>
-<text x="762.5" y="326" font-size="12" font-weight="600" class="t1">glossary</text>
-<text x="762.5" y="342" font-size="11" class="t2">免除 · record</text></g>
-<text x="32" y="436" font-size="13" font-weight="700" class="t1">理由別の金額</text>
-<rect x="32" y="450" width="896" height="14" rx="7.0" class="track"/><clipPath id="clip-65645992"><rect x="32" y="450" width="896" height="14" rx="7.0"/></clipPath><g clip-path="url(#clip-65645992)"><rect x="32.00" y="450" width="569.18" height="14" class="r-initial"><title>初回 $0.0519</title></rect><line x1="601.18" y1="450" x2="601.18" y2="464" class="gap" stroke-width="2"/><rect x="601.18" y="450" width="326.82" height="14" class="r-repair"><title>直し $0.0298</title></rect></g>
-<rect x="32" y="478" width="10" height="10" rx="2" class="r-initial"/><text x="48" y="487" font-size="12" class="t1">初回 (initial) $0.0519 · 64%</text>
-<rect x="277.6" y="478" width="10" height="10" rx="2" class="r-repair"/><text x="293.6" y="487" font-size="12" class="t1">直し (repair) $0.0298 · 36%</text>
-<circle cx="39" cy="510" r="7" class="warning"/><text x="39" y="513.5" font-size="10" font-weight="700" text-anchor="middle" class="glyph-dark">!</text>
-<text x="52" y="514" font-size="12" class="t1">頼んだモデルと応えたモデルの食い違い: summarize (claude-sonnet-5-5 → claude-sonnet-5)</text>
+<rect x="0.5" y="0.5" width="799" height="549" rx="8" class="bg"/>
+<text x="32" y="48" font-size="15" font-weight="600" class="t1 mono">diagnose</text>
+<text x="116.0" y="48" font-size="13" class="t2"><tspan class="mono">20261127T113808684Z-83b2</tspan> ・ 料金表 2026-11-03</text>
+<text x="768" y="48" font-size="13" text-anchor="end" class="t2">gateledger</text>
+<line x1="32" y1="64.5" x2="768" y2="64.5" class="rule"/>
+<text x="32" y="96" font-size="20" font-weight="600" class="t2">実行</text>
+<text x="32" y="146" font-size="44.0" font-weight="700" class="ok">通過</text>
+<text x="32" y="170" font-size="13" class="t2">ゲート 4 件・合格 2 (直して 1)</text>
+<text x="32" y="188" font-size="13" class="t2">不合格 1 (記録のみ)・免除 1</text>
+<line x1="272.5" y1="78" x2="272.5" y2="196" class="rule"/>
+<text x="288" y="96" font-size="20" font-weight="600" class="t2">合計</text>
+<text x="288" y="146" font-size="44.0" font-weight="700" class="t1">$0.0817</text>
+<text x="288" y="170" font-size="13" class="t2">入力 11.5k・出力 2.7k</text>
+<text x="288" y="188" font-size="13" class="t2">キャッシュ 読み 5.0k・書き 0</text>
+<line x1="528.5" y1="78" x2="528.5" y2="196" class="rule"/>
+<text x="544" y="96" font-size="20" font-weight="600" class="t2">やり直し</text>
+<text x="544" y="146" font-size="44.0" font-weight="700" class="warn">36%</text>
+<text x="544" y="170" font-size="13" class="t2">$0.0298 / $0.0817</text>
+<text x="544" y="188" font-size="13" class="t2">answer を直した</text>
+<rect x="32" y="214" width="736" height="12" rx="2" class="track"/><rect x="32.00" y="214" width="467.54" height="12" rx="2" class="b-initial"><title>初回 $0.0519</title></rect><line x1="499.54" y1="214" x2="499.54" y2="226" class="gap" stroke-width="2"/><rect x="499.54" y="214" width="268.46" height="12" rx="2" class="b-repair"><title>直し $0.0298</title></rect>
+<text x="32.0" y="246" font-size="13" class="t2">初回 $0.0519</text><text x="499.5" y="246" font-size="13" class="warn">直し $0.0298</text>
+<text x="60" y="286" font-size="12" class="t2">ステージ・モデル</text>
+<text x="334" y="286" font-size="12" class="t2">ゲート</text>
+<text x="768" y="286" font-size="12" text-anchor="end" class="t2">金額</text>
+<line x1="32" y1="296.5" x2="768" y2="296.5" class="rule"/>
+<text x="32" y="318.5" font-size="12" class="t2 mono">01</text>
+<text x="60" y="318.5" font-size="14" font-weight="600" class="t1 mono">normalize</text>
+<text x="60" y="336.5" font-size="12.5" class="t2 mono">claude-haiku-5-5</text>
+<text x="334" y="318.5" font-size="13" class="t2">—</text>
+<rect x="636" y="309.5" width="60" height="6" rx="2" class="track"/><rect x="636.00" y="309.5" width="2.00" height="6" rx="2" class="b-initial"><title>初回 $0.0003</title></rect>
+<text x="768" y="318.5" font-size="14" font-weight="600" text-anchor="end" class="t1">$0.0003</text>
+<line x1="32" y1="351.0" x2="768" y2="351.0" class="rule"/>
+<text x="32" y="373.0" font-size="12" class="t2 mono">02</text>
+<text x="60" y="373.0" font-size="14" font-weight="600" class="t1 mono">retrieve</text>
+<text x="60" y="391.0" font-size="12.5" class="t2 mono">LLM なし</text>
+<g><title>evidence_found: 合格 (落ちた時 block)</title><path d="M319.0 368.5 L321.2 370.7 L325.0 366.3" class="quiet" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><text x="334" y="373.0" font-size="13" class="t1 mono">evidence_found</text><text x="500" y="373.0" font-size="12.5" class="t2">合格</text></g>
+<text x="768" y="373.0" font-size="14" font-weight="600" text-anchor="end" class="t1">—</text>
+<line x1="32" y1="405.5" x2="768" y2="405.5" class="rule"/>
+<text x="32" y="427.5" font-size="12" class="t2 mono">03</text>
+<text x="60" y="427.5" font-size="14" font-weight="600" class="t1 mono">answer</text>
+<text x="60" y="445.5" font-size="12.5" class="t2 mono">claude-opus-5-5</text>
+<g><title>quotes_exist: 直して合格 (1 回) (落ちた時 repair)</title><circle cx="322.0" cy="423.0" r="6.5" class="warn"/><path d="M319.0 423.0 L321.2 425.2 L325.0 420.8" class="knock" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><text x="334" y="427.5" font-size="13" class="t1 mono">quotes_exist</text><text x="500" y="427.5" font-size="12.5" class="warn">直して合格 (1 回)</text></g>
+<g><title>warnings_carried: 不合格 (記録のみ) (落ちた時 record)</title><circle cx="322.0" cy="445.0" r="6.5" class="warn"/><path d="M322.0 442.0 L322.0 445.6" class="knock" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="322.0" cy="447.9" r="0.95" class="dot"/><text x="334" y="449.5" font-size="13" class="t1 mono">warnings_carried</text><text x="500" y="449.5" font-size="12.5" class="warn">不合格 (記録のみ)</text></g>
+<rect x="636" y="418.5" width="60" height="6" rx="2" class="track"/><rect x="636.00" y="418.5" width="32.31" height="6" rx="2" class="b-initial"><title>初回 $0.0440</title></rect><line x1="668.31" y1="418.5" x2="668.31" y2="424.5" class="gap" stroke-width="2"/><rect x="668.31" y="418.5" width="21.88" height="6" rx="2" class="b-repair"><title>直し $0.0298</title></rect>
+<text x="768" y="427.5" font-size="14" font-weight="600" text-anchor="end" class="t1">$0.0738</text>
+<line x1="32" y1="464.0" x2="768" y2="464.0" class="rule"/>
+<text x="32" y="486.0" font-size="12" class="t2 mono">04</text>
+<text x="60" y="486.0" font-size="14" font-weight="600" class="t1 mono">summarize</text>
+<text x="60" y="504.0" font-size="12.5" class="t2 mono">claude-sonnet-5-5</text>
+<text x="60" y="522.0" font-size="12.5" font-weight="600" class="warn">→ <tspan class="mono">claude-sonnet-5</tspan> が応えた</text>
+<g><title>glossary: 免除 (落ちた時 record)</title><path d="M319.0 481.5 L325.0 481.5" class="quiet" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><text x="334" y="486.0" font-size="13" class="t1 mono">glossary</text><text x="500" y="486.0" font-size="12.5" class="t2">免除</text></g>
+<rect x="636" y="477.0" width="60" height="6" rx="2" class="track"/><rect x="636.00" y="477.0" width="5.58" height="6" rx="2" class="b-initial"><title>初回 $0.0076</title></rect>
+<text x="768" y="486.0" font-size="14" font-weight="600" text-anchor="end" class="t1">$0.0076</text>
 </svg>
 
 <h2>ゲート</h2>
-<div class="scroll"><table><thead><tr><th>ステージ</th><th>ゲート</th><th>落ちた時</th><th>結果</th><th>試行ごとの判定</th><th>指摘・免除の理由</th></tr></thead><tbody><tr><td class="">retrieve</td><td class="">evidence_found</td><td class="">block</td><td class="">✓ 合格</td><td class="">pass</td><td class="wrap"></td></tr><tr><td class="">answer</td><td class="">quotes_exist</td><td class="">repair</td><td class="">✓ 直して合格</td><td class="">fail → pass</td><td class="wrap">cause=燃料フィルターの詰まり, quote=Fuel filter clogged with water, reason=出典に無い引用</td></tr><tr><td class="">answer</td><td class="">warnings_carried</td><td class="">record</td><td class="">! 不合格・記録のみ</td><td class="">fail → fail</td><td class="wrap">警告文が回答に無い: WARNING: Stop the engine and let it cool before opening the fuel system</td></tr><tr><td class="">summarize</td><td class="">glossary</td><td class="">record</td><td class="">– 免除</td><td class="">waived</td><td class="wrap">用語の辞書がまだ無い (週 2 に作る)</td></tr></tbody></table></div>
+<div class="scroll" tabindex="0" role="region" aria-label="ゲートの表"><table><thead><tr><th>結果</th><th>ステージ</th><th>ゲート</th><th>落ちた時</th><th>試行ごとの判定</th><th>指摘・免除の理由</th></tr></thead><tbody><tr><td>✓ 合格</td><td class="mono">retrieve</td><td class="mono">evidence_found</td><td class="mono">block</td><td>合格</td><td class="wrap"></td></tr><tr><td class="warn">✓ 直して合格 (1 回)</td><td class="mono">answer</td><td class="mono">quotes_exist</td><td class="mono">repair</td><td>不合格 → 合格</td><td class="wrap">出典に無い引用: 燃料フィルターの詰まり・Fuel filter clogged with water</td></tr><tr><td class="warn">! 不合格 (記録のみ)</td><td class="mono">answer</td><td class="mono">warnings_carried</td><td class="mono">record</td><td>不合格 → 不合格</td><td class="wrap">警告文が回答に無い: WARNING: Stop the engine and let it cool before opening the fuel system</td></tr><tr><td>– 免除</td><td class="mono">summarize</td><td class="mono">glossary</td><td class="mono">record</td><td>免除</td><td class="wrap">用語の辞書がまだ無い (週 2 に作る)</td></tr></tbody></table></div>
 <h2>呼び出し</h2>
-<div class="scroll"><table><thead><tr><th>ステージ</th><th>試行</th><th>理由</th><th>頼んだモデル</th><th>応えたモデル</th><th>入力</th><th>出力</th><th>キャッシュ読</th><th>金額</th><th>時間</th></tr></thead><tbody><tr><td class="">normalize</td><td class="n">1</td><td class="">initial</td><td class="">claude-haiku-5-5</td><td class="">claude-haiku-5-5</td><td class="n">1,500</td><td class="n">300</td><td class="n">0</td><td class="n">$0.0003</td><td class="n">0 ms</td></tr><tr><td class="">answer</td><td class="n">1</td><td class="">initial</td><td class="">claude-opus-5-5</td><td class="">claude-opus-5-5</td><td class="n">6,000</td><td class="n">1,000</td><td class="n">0</td><td class="n">$0.0440</td><td class="n">0 ms</td></tr><tr><td class="">answer</td><td class="n">2</td><td class="">repair</td><td class="">claude-opus-5-5</td><td class="">claude-opus-5-5</td><td class="n">2,200</td><td class="n">1,000</td><td class="n">5,000</td><td class="n">$0.0298</td><td class="n">0 ms</td></tr><tr><td class="">summarize</td><td class="n">1</td><td class="">initial</td><td class="">claude-sonnet-5-5</td><td class="">claude-sonnet-5 (食い違い)</td><td class="n">1,800</td><td class="n">400</td><td class="n">0</td><td class="n">$0.0076</td><td class="n">0 ms</td></tr></tbody></table></div>
+<div class="scroll" tabindex="0" role="region" aria-label="呼び出しの表"><table><thead><tr><th>ステージ</th><th>試行</th><th>理由</th><th>頼んだモデル</th><th>応えたモデル</th><th>入力</th><th>出力</th><th>キャッシュ読み</th><th>金額</th></tr></thead><tbody><tr><td class="mono">normalize</td><td class="n">1</td><td>初回</td><td class="mono">claude-haiku-5-5</td><td class="mono">claude-haiku-5-5</td><td class="n">1,500</td><td class="n">300</td><td class="n">0</td><td class="n">$0.0003</td></tr><tr><td class="mono">answer</td><td class="n">1</td><td>初回</td><td class="mono">claude-opus-5-5</td><td class="mono">claude-opus-5-5</td><td class="n">6,000</td><td class="n">1,000</td><td class="n">0</td><td class="n">$0.0440</td></tr><tr><td class="mono">answer</td><td class="n">2</td><td>直し</td><td class="mono">claude-opus-5-5</td><td class="mono">claude-opus-5-5</td><td class="n">2,200</td><td class="n">1,000</td><td class="n">5,000</td><td class="n">$0.0298</td></tr><tr><td class="mono">summarize</td><td class="n">1</td><td>初回</td><td class="mono">claude-sonnet-5-5</td><td class="mono warn">claude-sonnet-5 (食い違い)</td><td class="n">1,800</td><td class="n">400</td><td class="n">0</td><td class="n">$0.0076</td></tr></tbody></table></div>
 <h2>理由別の金額</h2>
-<div class="scroll"><table><thead><tr><th>理由</th><th></th><th>金額</th><th>割合</th></tr></thead><tbody><tr><td class="">initial</td><td class="">初回</td><td class="n">$0.0519</td><td class="n">63.5%</td></tr><tr><td class="">repair</td><td class="">直し</td><td class="n">$0.0298</td><td class="n">36.5%</td></tr></tbody></table></div>
+<div class="scroll" tabindex="0" role="region" aria-label="理由別の金額の表"><table><thead><tr><th>理由</th><th>金額</th><th>割合</th></tr></thead><tbody><tr><td>初回 (initial)</td><td class="n">$0.0519</td><td class="n">64%</td></tr><tr><td>直し (repair)</td><td class="n">$0.0298</td><td class="n">36%</td></tr></tbody></table></div>
 </main></body></html>

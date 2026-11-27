@@ -11,9 +11,10 @@ from dataclasses import dataclass, field
 from html import escape
 
 from .prices import Usage
-from .records import REASONS, CallRecord, GateRecord, Record, RunEnd, RunStart, StageRecord
+from .records import REASONS, CallRecord, Finding, GateRecord, Record, RunEnd, RunStart, StageRecord
 
 REASON_LABELS = {"initial": "初回", "repair": "直し", "rejudge": "採点のし直し", "fallback": "振り替え"}
+VERDICT_LABELS = {"pass": "合格", "fail": "不合格", "waived": "免除"}
 
 
 # ---------------------------------------------------------------- 集計
@@ -25,8 +26,8 @@ class GateSummary:
     gate: str
     on_fail: str
     verdicts: list[str]  # 試行の順
-    findings: list  # 最後の試行の指摘
-    first_findings: list  # 1 回目の指摘 (直して合格した時に見せる)
+    findings: list[Finding]  # 最後の試行の指摘
+    first_findings: list[Finding]  # 1 回目の指摘 (直して合格した時に見せる)
     waive_reason: str | None
 
     @property
@@ -34,25 +35,37 @@ class GateSummary:
         return self.verdicts[-1]
 
     @property
+    def repaired(self) -> bool:
+        """1 回目に落ち、直して合格した。"""
+        return self.final == "pass" and "fail" in self.verdicts
+
+    @property
     def tone(self) -> str:
-        """good / warning / critical / neutral。色は必ず記号と言葉を添えて使う。"""
-        if self.final == "pass":
-            return "good"
+        """good (そのまま合格) / warning (直して合格・記録のみの不合格) / critical (停止・直しても不合格) / neutral (免除)。
+
+        色は warning と critical にだけ使い、必ず記号と言葉を添える。
+        """
         if self.final == "waived":
             return "neutral"
+        if self.final == "pass":
+            return "warning" if self.repaired else "good"
         return "warning" if self.on_fail == "record" else "critical"
+
+    @property
+    def mark(self) -> str:
+        return {"pass": "✓", "waived": "–"}.get(self.final) or ("!" if self.tone == "warning" else "✗")
 
     @property
     def label(self) -> str:
         if self.final == "waived":
             return "免除"
         if self.final == "pass":
-            return "直して合格" if "fail" in self.verdicts else "合格"
+            return "直して合格 (1 回)" if self.repaired else "合格"
         if self.on_fail == "block":
-            return "不合格・停止"
+            return "不合格 (停止)"
         if self.on_fail == "repair":
             return "直しても不合格" if len(self.verdicts) > 1 else "不合格"
-        return "不合格・記録のみ"
+        return "不合格 (記録のみ)"
 
 
 @dataclass
@@ -69,7 +82,10 @@ class StageSummary:
         return sum((c.usage for c in self.calls), Usage())
 
     @property
-    def cost(self) -> float:
+    def cost(self) -> float | None:
+        """金額。料金表に無いモデルの呼び出しを含む時は None (0 円とは書かない)。"""
+        if any(c.cost_usd is None for c in self.calls):
+            return None
         return sum(c.cost_usd or 0.0 for c in self.calls)
 
     @property
@@ -102,7 +118,8 @@ class RunSummary:
 
     @property
     def total_cost(self) -> float:
-        return sum(s.cost for s in self.stages)
+        """料金表で計算できた呼び出しの合計。出せなかった呼び出しは `uncosted` にある。"""
+        return sum(c.cost_usd or 0.0 for c in self.calls)
 
     @property
     def total_usage(self) -> Usage:
@@ -125,14 +142,15 @@ class RunSummary:
 def _by_reason(calls: list[CallRecord]) -> dict[str, float]:
     totals: dict[str, float] = defaultdict(float)
     for c in calls:
-        totals[c.reason] += c.cost_usd or 0.0
+        if c.cost_usd is not None:  # 金額を出せない呼び出しは 0 として足さない
+            totals[c.reason] += c.cost_usd
     return {r: totals[r] for r in REASONS if r in totals}
 
 
 def summarize(records: list[Record]) -> RunSummary:
     start = records[0]
     if not isinstance(start, RunStart):
-        raise ValueError("記録の 1 行目が run_start ではありません")
+        raise TypeError(f"記録の 1 行目が run_start ではありません: {start.type}")
     run = RunSummary(start.run_id, start.pipeline, start.prices, start.version, start.ts)
     stages: dict[str, StageSummary] = {}
     gates: dict[tuple[str, str], GateSummary] = {}
@@ -163,7 +181,7 @@ def summarize(records: list[Record]) -> RunSummary:
     return run
 
 
-# ---------------------------------------------------------------- 端末の表
+# ---------------------------------------------------------------- 書式の小物
 
 
 def _width(text: str) -> int:
@@ -179,6 +197,36 @@ def _usd(value: float | None) -> str:
     return "?" if value is None else f"${value:,.4f}"
 
 
+def _stage_usd(s: StageSummary) -> str:
+    """ステージの金額。払っていなければ「—」、出せなければ「?」。"""
+    if s.cost is None:
+        return "?"
+    return "—" if not s.calls or s.cost == 0 else _usd(s.cost)
+
+
+def _total_usd(run: RunSummary) -> str:
+    """合計。金額を出せない呼び出しがあれば、分かっている分の下限として「≥」を付ける。"""
+    if run.uncosted:
+        return f"≥ {_usd(run.total_cost)}" if run.total_cost > 0 else "?"
+    return _usd(run.total_cost)
+
+
+def _pct(part: float, total: float) -> str:
+    if total <= 0:
+        return "—"
+    share = part / total
+    return "<1%" if 0 < share < 0.005 else f"{share:.0%}"
+
+
+def _extra_cost(run: RunSummary) -> float:
+    """初回のほかに払った金額 (直し・採点のし直し・振り替え)。"""
+    return sum(v for r, v in run.cost_by_reason.items() if r != "initial")
+
+
+def _tokens(n: int) -> str:
+    return f"{n / 1000:.1f}k" if n >= 1000 else str(n)
+
+
 def _model_cell(s: StageSummary) -> str:
     if s.model is None:
         return "—"
@@ -186,28 +234,57 @@ def _model_cell(s: StageSummary) -> str:
     return f"{s.model} → {', '.join(served)}" if served else s.model
 
 
-GATE_MARK = {"good": "✓", "warning": "!", "critical": "✗", "neutral": "–"}
+def _findings_text(findings: list[Finding]) -> str:
+    """指摘を読む文にする。dict は reason を先に、残りの値を「・」でつなぐ (キーの名前は出さない)。"""
+    parts = []
+    for f in findings:
+        if isinstance(f, dict):
+            rest = "・".join(str(v) for k, v in f.items() if k != "reason")
+            parts.append(f"{f['reason']}: {rest}" if "reason" in f else rest)
+        else:
+            parts.append(str(f))
+    return " / ".join(parts) if parts else "(指摘の中身なし)"
+
+
+def _status_word(run: RunSummary) -> tuple[str, str]:
+    """実行の状態の 1 語と、その色の役目。"""
+    return {"ok": ("通過", "ok"), "blocked": ("停止", "stop"), "error": ("エラー", "stop")}.get(
+        run.status, ("中断", "stop")
+    )
+
+
+# ---------------------------------------------------------------- 端末の表
 
 
 def render_text(run: RunSummary) -> str:
     u = run.total_usage
     lines = [
-        f"gateledger  実行 {run.run_id}  パイプライン {run.pipeline}  状態 {run.status}",
-        f"料金表 {run.prices}  合計 {_usd(run.total_cost)}  "
-        f"トークン 入力 {u.input:,} / 出力 {u.output:,} / キャッシュ読 {u.cache_read:,} / キャッシュ書 {u.cache_write:,}",
+        f"gateledger  実行 {run.run_id}  パイプライン {run.pipeline}  状態 {_status_word(run)[0]} ({run.status})",
+        (
+            f"料金表 {run.prices}  合計 {_total_usd(run)}  やり直し {_pct(_extra_cost(run), run.total_cost)}  "
+            f"トークン 入力 {u.input:,}・出力 {u.output:,}・キャッシュ 読み {u.cache_read:,}・書き {u.cache_write:,}"
+        ),
         "",
     ]
     if run.error:
         lines[1:1] = [f"止まった理由: {run.error}"]
 
-    header = ["ステージ", "モデル (→ 応えたモデル)", "試行", "呼出", "入力", "出力", "キャッシュ読", "金額"]
+    header = ["ステージ", "モデル (→ 応えたモデル)", "試行", "呼出", "入力", "出力", "キャッシュ読み", "金額"]
     rows = [
-        [s.name, _model_cell(s), str(s.attempts), str(len(s.calls)), f"{s.usage.input:,}",
-         f"{s.usage.output:,}", f"{s.usage.cache_read:,}", _usd(s.cost)]
+        [
+            s.name,
+            _model_cell(s),
+            str(s.attempts),
+            str(len(s.calls)),
+            f"{s.usage.input:,}",
+            f"{s.usage.output:,}",
+            f"{s.usage.cache_read:,}",
+            _stage_usd(s),
+        ]
         for s in run.stages
     ]
-    rows.append(["合計", "", "", str(len(run.calls)), f"{u.input:,}", f"{u.output:,}",
-                 f"{u.cache_read:,}", _usd(run.total_cost)])
+    total_row = ["合計", "", "", str(len(run.calls)), f"{u.input:,}", f"{u.output:,}", f"{u.cache_read:,}"]
+    rows.append([*total_row, _total_usd(run)])
     widths = [max(_width(row[i]) for row in [header, *rows]) for i in range(len(header))]
     right = [False, False, True, True, True, True, True, True]
 
@@ -228,267 +305,402 @@ def render_text(run: RunSummary) -> str:
             detail = f"理由: {g.waive_reason}"
         elif g.final == "fail":
             detail = f"指摘: {_findings_text(g.findings)}"
-        elif g.label == "直して合格":
+        elif g.repaired:
             detail = f"1 回目の指摘: {_findings_text(g.first_findings)}"
         lines.append(
-            f"  {GATE_MARK[g.tone]} {_pad(f'{g.stage} / {g.gate}', name_w)}  {_pad(f'[{g.on_fail}]', 8)}  "
-            f"{_pad(g.label, 16)}  {detail}".rstrip()
+            f"  {g.mark} {_pad(f'{g.stage} / {g.gate}', name_w)}  {_pad(f'[{g.on_fail}]', 8)}  "
+            f"{_pad(g.label, 18)}  {detail}".rstrip()
         )
 
     lines += ["", "理由別の金額"]
-    total = run.total_cost or 1.0
     for reason, cost in run.cost_by_reason.items():
-        lines.append(f"  {_pad(reason, 9)}{_pad(REASON_LABELS[reason], 14)}{_pad(_usd(cost), 10, True)}"
-                     f"  {cost / total:6.1%}")
+        lines.append(
+            f"  {_pad(reason, 9)}{_pad(REASON_LABELS[reason], 14)}{_pad(_usd(cost), 10, True)}"
+            f"  {_pad(_pct(cost, run.total_cost), 5, True)}"
+        )
 
     if run.mismatches:
         lines += ["", f"頼んだモデルと応えたモデルの食い違い ({len(run.mismatches)} 件)"]
         for c in run.mismatches:
-            lines.append(f"  {c.stage} (試行 {c.attempt}): {c.model_requested} を頼み、{c.model_served} が応えた"
-                         "。金額は応えたモデルの単価で計算")
+            lines.append(
+                f"  {c.stage} (試行 {c.attempt}): {c.model_requested} を頼み、{c.model_served} が応えた"
+                "。金額は応えたモデルの単価で計算"
+            )
     if run.uncosted:
         lines += ["", f"料金表に無いモデルで金額を出せなかった呼び出し ({len(run.uncosted)} 件)"]
         lines += [f"  {c.stage}: {c.model_served}" for c in run.uncosted]
     return "\n".join(lines) + "\n"
 
 
-def _findings_text(findings: list) -> str:
-    parts = []
-    for f in findings:
-        if isinstance(f, dict):
-            parts.append(", ".join(f"{k}={v}" for k, v in f.items()))
-        else:
-            parts.append(str(f))
-    return " / ".join(parts) if parts else "(指摘の中身なし)"
-
-
 # ---------------------------------------------------------------- SVG (README に貼る 1 枚)
 
-# 色の役割。系列の色は理由ごとに固定 (順位で塗り替えない)。状態の色は記号と言葉を必ず添える。
-_SVG_STYLE = """
-.bg{fill:#ffffff}.card{fill:#f7f7f7;stroke:#e2e2e2}.track{fill:#e6e6e6}
-.t1{fill:#191919}.t2{fill:#666666}.rule{stroke:#e2e2e2}.arrow{stroke:#9c9c9c}
-.r-initial{fill:#257de0}.r-repair{fill:#f47230}.r-rejudge{fill:#00b894}.r-fallback{fill:#f2a600}
-.good{fill:#0aac23}.warning{fill:#fbb315}.critical{fill:#dc3c3d}.neutral{fill:#9c9c9c}
-.glyph{fill:#ffffff}.glyph-dark{fill:#191919}.gap{stroke:#ffffff}
-text{font-family:"Hiragino Sans","Noto Sans JP","Yu Gothic UI",system-ui,sans-serif;font-variant-numeric:tabular-nums}
-@media (prefers-color-scheme:dark){
-.bg{fill:#191919}.card{fill:#222222;stroke:#383838}.track{fill:#383838}
-.t1{fill:#efefef}.t2{fill:#9c9c9c}.rule{stroke:#383838}.arrow{stroke:#666666}
-.r-initial{fill:#338ced}.r-repair{fill:#e76624}.r-rejudge{fill:#00a888}.r-fallback{fill:#d28e05}
-.gap{stroke:#191919}}
+# 欧文を先に並べ、日本語はその後ろのフォントで出す。識別子 (ステージ・モデル・ゲート・実行の ID) は等幅。
+# GitHub の README は外のフォントを読めないので、各 OS に入っている物だけを並べる。
+_SANS = (
+    '-apple-system,"Segoe UI","Helvetica Neue","Noto Sans","Liberation Sans",Arial,'
+    '"Hiragino Sans","Noto Sans JP","Noto Sans CJK JP","Yu Gothic UI",Meiryo,sans-serif'
+)
+_MONO = 'ui-monospace,"SF Mono","Cascadia Mono",Consolas,"Liberation Mono",Menlo,monospace'
+
+# 色は 3 つの役目だけ: 余分に払った金額と注意 (橙)・通過 (緑、状態の 1 語だけ)・停止 (赤)。
+# ほかは墨と灰色。色には必ず記号か言葉を添える。
+_SVG_STYLE = f"""
+.bg{{fill:#ffffff;stroke:#d9d9d9}}.rule{{stroke:#d9d9d9}}.track{{fill:#e6e6e6}}
+.t1{{fill:#191919}}.t2{{fill:#5c5c5c}}.ok{{fill:#1a7f37}}.warn{{fill:#bc4c00}}.stop{{fill:#cf222e}}
+.b-initial{{fill:#3d3d3d}}.b-repair{{fill:#d9480f}}.b-rejudge{{fill:#9a3412}}.b-fallback{{fill:#f59e6b}}
+.gap,.knock{{stroke:#ffffff}}.dot{{fill:#ffffff}}.quiet{{stroke:#5c5c5c}}
+text{{font-family:{_SANS};font-variant-numeric:tabular-nums}}.mono{{font-family:{_MONO}}}
+@media (prefers-color-scheme:dark){{
+.bg{{fill:#161616;stroke:#333333}}.rule{{stroke:#333333}}.track{{fill:#2e2e2e}}
+.t1{{fill:#ededed}}.t2{{fill:#a3a3a3}}.ok{{fill:#3fb950}}.warn{{fill:#f0883e}}.stop{{fill:#f85149}}
+.b-initial{{fill:#6b6b6b}}.b-repair{{fill:#f0883e}}.b-rejudge{{fill:#ffb77a}}.b-fallback{{fill:#b4541c}}
+.gap,.knock{{stroke:#161616}}.dot{{fill:#161616}}.quiet{{stroke:#a3a3a3}}}}
 """
+
+_W = 800  # 画像の幅。README の本文 (約 830px) で 1 倍前後になる
+_PAD = 32
+_TONE_CLASS = {"good": "t2", "neutral": "t2", "warning": "warn", "critical": "stop"}
 
 
 def _x(text: object) -> str:
     return escape(str(text), quote=True)
 
 
-def _fit(text: str, px: float, size: float) -> str:
-    """幅 px に収まるよう末尾を省く。英数字は 0.6em、全角は 1em と見積もる。"""
-    limit = px / size
-    used = 0.0
-    for i, ch in enumerate(text):
-        used += 1.0 if unicodedata.east_asian_width(ch) in "WF" else 0.6
-        if used > limit:
-            return text[: max(0, i - 1)] + "…"
-    return text
+def _text_w(text: str, size: float, em: float = 0.6) -> float:
+    """字の幅の見積もり。全角は 1em、ほかは em (等幅は 0.6、太字の欧文は 0.7 ほど)。"""
+    return size * sum(1.0 if unicodedata.east_asian_width(ch) in "WF" else em for ch in text)
 
 
-def _tokens(n: int) -> str:
-    return f"{n / 1000:.1f}k" if n >= 1000 else str(n)
+def _fit(text: str, px: float, size: float, em: float = 0.6) -> str:
+    """幅 px に収まるよう末尾を「…」で省く。"""
+    if _text_w(text, size, em) <= px:
+        return text
+    while text and _text_w(text + "…", size, em) > px:
+        text = text[:-1]
+    return text + "…"
 
 
-def _gate_icon(cx: float, cy: float, tone: str) -> str:
-    glyph = GATE_MARK[tone]
-    glyph_cls = "glyph-dark" if tone == "warning" else "glyph"
-    return (f'<circle cx="{cx}" cy="{cy}" r="7" class="{tone}"/>'
-            f'<text x="{cx}" y="{cy + 3.5}" font-size="10" font-weight="700" text-anchor="middle" '
-            f'class="{glyph_cls}">{glyph}</text>')
+def _pack(parts: list[str], px: float, size: float, max_lines: int = 3) -> list[str]:
+    """短い句を「・」でつなぎ、幅 px で折る。"""
+    lines: list[str] = []
+    for part in parts:
+        joined = f"{lines[-1]}・{part}" if lines else part
+        if lines and _text_w(joined, size, 0.58) <= px:
+            lines[-1] = joined
+        else:
+            lines.append(part)
+    return [_fit(line, px, size, 0.58) for line in lines[:max_lines]]
 
 
-def _reason_bar(x: float, y: float, width: float, height: float, parts: dict[str, float], total: float) -> str:
-    """理由別の積み上げ棒。分かれ目に 2px の隙間を入れ、両端だけ丸める。"""
-    out = [f'<rect x="{x}" y="{y}" width="{width}" height="{height}" rx="{height / 2}" class="track"/>']
+def _icon(cx: float, cy: float, g: GateSummary) -> str:
+    """ゲートの記号。塗るのは注意 (橙) と停止 (赤) だけで、中の記号は地の色で抜く。"""
+    line = 'fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"'
+    check = f"M{cx - 3:.1f} {cy:.1f} L{cx - 0.8:.1f} {cy + 2.2:.1f} L{cx + 3:.1f} {cy - 2.2:.1f}"
+    if g.tone == "good":
+        return f'<path d="{check}" class="quiet" {line}/>'
+    if g.tone == "neutral":
+        return f'<path d="M{cx - 3:.1f} {cy:.1f} L{cx + 3:.1f} {cy:.1f}" class="quiet" {line}/>'
+    circle = f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="6.5" class="{_TONE_CLASS[g.tone]}"/>'
+    if g.repaired:
+        return circle + f'<path d="{check}" class="knock" {line}/>'
+    if g.tone == "warning":
+        return (
+            circle
+            + f'<path d="M{cx:.1f} {cy - 3:.1f} L{cx:.1f} {cy + 0.6:.1f}" class="knock" {line}/>'
+            + f'<circle cx="{cx:.1f}" cy="{cy + 2.9:.1f}" r="0.95" class="dot"/>'
+        )
+    cross = f"M{cx - 2.4:.1f} {cy - 2.4:.1f} L{cx + 2.4:.1f} {cy + 2.4:.1f} M{cx + 2.4:.1f} {cy - 2.4:.1f} L{cx - 2.4:.1f} {cy + 2.4:.1f}"
+    return circle + f'<path d="{cross}" class="knock" {line}/>'
+
+
+def _bar(x: float, y: float, width: float, height: float, parts: dict[str, float], total: float) -> str:
+    """理由別の積み上げ棒。区切りと区切りの間にだけ、地の色の隙間 2px を入れる。"""
+    out = [f'<rect x="{x}" y="{y}" width="{width}" height="{height}" rx="2" class="track"/>']
     if total <= 0:
-        return "".join(out)
-    clip = f"clip-{abs(hash((x, y, width))) % 10**8}"
-    out.append(f'<clipPath id="{clip}"><rect x="{x}" y="{y}" width="{width}" height="{height}" '
-               f'rx="{height / 2}"/></clipPath><g clip-path="url(#{clip})">')
+        return out[0]
+    shown = [(r, v) for r, v in parts.items() if v > 0]
+    widths = [max(2.0, width * v / total) for _, v in shown]
+    scale = width / sum(widths) if sum(widths) > width else 1.0
     cursor = x
-    for reason, cost in parts.items():
-        w = width * cost / total
-        out.append(f'<rect x="{cursor:.2f}" y="{y}" width="{w:.2f}" height="{height}" class="r-{reason}">'
-                   f'<title>{_x(REASON_LABELS[reason])} {_usd(cost)}</title></rect>')
+    for i, ((reason, cost), w) in enumerate(zip(shown, widths, strict=True)):
+        w *= scale
+        out.append(
+            f'<rect x="{cursor:.2f}" y="{y}" width="{w:.2f}" height="{height}" rx="2" class="b-{reason}">'
+            f"<title>{_x(REASON_LABELS[reason])} {_usd(cost)}</title></rect>"
+        )
         cursor += w
-        if cursor < x + width - 0.5:
-            out.append(f'<line x1="{cursor:.2f}" y1="{y}" x2="{cursor:.2f}" y2="{y + height}" '
-                       f'class="gap" stroke-width="2"/>')
-    out.append("</g>")
+        if i < len(shown) - 1:
+            out.append(
+                f'<line x1="{cursor:.2f}" y1="{y}" x2="{cursor:.2f}" y2="{y + height}" class="gap" stroke-width="2"/>'
+            )
     return "".join(out)
 
 
-def render_svg(run: RunSummary, width: int = 960) -> str:
-    pad, gap = 32, 30
-    n = max(1, len(run.stages))
-    card_w = (width - 2 * pad - gap * (n - 1)) / n
-    max_gates = max((len(s.gates) for s in run.stages), default=0)
-    card_top, card_h = 112, 208 + 38 * max(1, max_gates)
-    legend_top = card_top + card_h + 40
-    height = legend_top + 96
-    total = run.total_cost
+def _bar_labels(x: float, y: float, width: float, parts: dict[str, float], total: float) -> str:
+    """棒の下に、各区切りの左端にそろえて名前と金額を書く。重なる時は右へ送る。"""
+    out = []
+    cursor, prev_end = x, x - 16.0
+    for reason, cost in parts.items():
+        if cost <= 0:
+            continue
+        label = f"{REASON_LABELS[reason]} {_usd(cost)}"
+        w = _text_w(label, 13, 0.62)
+        lx = min(max(cursor, prev_end + 16), x + width - w)
+        cls = "t2" if reason == "initial" else "warn"
+        out.append(f'<text x="{lx:.1f}" y="{y}" font-size="13" class="{cls}">{_x(label)}</text>')
+        prev_end = lx + w
+        cursor += width * cost / total
+    return "".join(out)
+
+
+def _summary_columns(run: RunSummary) -> list[tuple[str, str, str, list[tuple[str, str]]]]:
+    """上の段の 3 列: (見出し, 数字, 数字の色, [(添え書き, 色)])。"""
+    word, word_cls = _status_word(run)
+    gates = [g for s in run.stages for g in s.gates]
+    first: list[tuple[str, str]] = []
+    if run.status == "blocked":
+        stop = next((g for g in gates if g.final == "fail" and g.on_fail == "block"), None)
+        if stop is not None:
+            first.append((f"{stop.stage} / {stop.gate} で停止", "stop"))
+    elif run.status == "error":
+        broken = next((s.name for s in run.stages if s.status == "error"), None)
+        first += [(f"{broken} で例外" if broken else "例外で終了", "stop"), (str(run.error), "stop")]
+    elif run.status != "ok":
+        first.append(("終わりの記録がありません", "stop"))
+    passed = sum(g.final == "pass" for g in gates)
+    repaired = sum(g.repaired for g in gates)
+    counts = [f"ゲート {len(gates)} 件" if gates else "ゲートなし"]
+    if passed:
+        counts.append(f"合格 {passed}" + (f" (直して {repaired})" if repaired else ""))
+    for kind, label in (("record", "記録のみ"), ("repair", "直しても"), ("block", "停止")):
+        n = sum(g.final == "fail" and g.on_fail == kind for g in gates)
+        if n:
+            counts.append(f"不合格 {n} ({label})")
+    waived = sum(g.final == "waived" for g in gates)
+    if waived:
+        counts.append(f"免除 {waived}")
+    col_w = 224
+    run_lines = [(_fit(t, col_w, 13, 0.58), c) for t, c in first]
+    run_lines += [(t, "t2") for t in _pack(counts, col_w, 13, max_lines=3 - len(run_lines))]
+
     u = run.total_usage
-    o: list[str] = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
-        f'viewBox="0 0 {width} {height}" role="img" aria-labelledby="title desc">',
-        f'<title id="title">gateledger レポート: {_x(run.pipeline)} ({_x(run.run_id)})</title>',
-        f'<desc id="desc">ステージごとのトークン・金額・ゲートの合否。合計 {_usd(total)}。</desc>',
-        f"<style>{_SVG_STYLE}</style>",
-        f'<rect width="{width}" height="{height}" class="bg"/>',
-        # 見出し
-        f'<text x="{pad}" y="40" font-size="12" letter-spacing="0.08em" class="t2">GATELEDGER · 実行のレポート</text>',
-        f'<text x="{pad}" y="70" font-size="24" font-weight="700" class="t1">{_x(run.pipeline)}</text>',
-        f'<text x="{pad}" y="92" font-size="12" class="t2">実行 {_x(run.run_id)} · 状態 {_x(run.status)} · '
-        f'料金表 {_x(run.prices)}</text>',
-        f'<text x="{width - pad}" y="68" font-size="32" font-weight="700" text-anchor="end" class="t1">'
-        f"{_usd(total)}</text>",
-        f'<text x="{width - pad}" y="92" font-size="12" text-anchor="end" class="t2">'
-        f"合計 (USD) · 入力 {_tokens(u.input)} / 出力 {_tokens(u.output)} / キャッシュ読 {_tokens(u.cache_read)}</text>",
+    cost_lines = [
+        (f"入力 {_tokens(u.input)}・出力 {_tokens(u.output)}", "t2"),
+        (f"キャッシュ 読み {_tokens(u.cache_read)}・書き {_tokens(u.cache_write)}", "t2"),
+    ]
+    if run.uncosted:
+        cost_lines.append((f"金額の出ない呼び出し {len(run.uncosted)} 件", "warn"))
+
+    total, extra = run.total_cost, _extra_cost(run)
+    fixed = [s.name for s in run.stages if s.attempts > 1]
+    retry_lines = [(f"{_usd(extra)} / {_usd(total)}" if extra > 0 else "やり直しなし", "t2")]
+    if fixed:
+        retry_lines.append((_fit("・".join(fixed) + " を直した", col_w, 13, 0.58), "t2"))
+    return [
+        ("実行", word, word_cls, run_lines),
+        ("合計", _total_usd(run), "t1", cost_lines),
+        ("やり直し", _pct(extra, total), "warn" if extra > 0 else "t1", retry_lines),
     ]
 
-    for i, s in enumerate(run.stages):
-        x = pad + i * (card_w + gap)
-        ix, iw = x + 16, card_w - 32
-        o.append(f'<rect x="{x:.1f}" y="{card_top}" width="{card_w:.1f}" height="{card_h}" rx="10" class="card"/>')
-        if i:  # 前のステージから流れる矢印
-            ax = x - gap / 2
-            ay = card_top + 40
-            o.append(f'<path d="M{ax - 5} {ay - 6} L{ax + 3} {ay} L{ax - 5} {ay + 6}" fill="none" '
-                     f'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="arrow"/>')
-        y = card_top + 30
-        o.append(f'<text x="{ix:.1f}" y="{y}" font-size="11" class="t2">{i + 1:02d}</text>'
-                 f'<text x="{ix + 24:.1f}" y="{y}" font-size="15" font-weight="700" class="t1">'
-                 f"{_x(_fit(s.name, iw - 24, 15))}</text>")
-        y += 22
-        if s.model is None:
-            o.append(f'<text x="{ix:.1f}" y="{y}" font-size="11.5" class="t2">LLM なし</text>')
-        elif s.mismatched:
-            served = ", ".join(m for m in s.served if m != s.model)
-            o.append(f'<text x="{ix:.1f}" y="{y}" font-size="11.5" class="t2">'
-                     f'<tspan>{_x(_fit("頼んだ " + s.model, iw, 11.5))}</tspan></text>')
-            o.append(_gate_icon(ix + 6, y + 13, "warning"))
-            o.append(f'<text x="{ix + 18:.1f}" y="{y + 17}" font-size="11.5" font-weight="700" class="t1">'
-                     f"{_x(_fit('応えた ' + served, iw - 18, 11.5))}</text>")
-        else:
-            o.append(f'<text x="{ix:.1f}" y="{y}" font-size="11.5" class="t2">{_x(_fit(s.model, iw, 11.5))}</text>')
-        y = card_top + 104
-        o.append(f'<text x="{ix:.1f}" y="{y}" font-size="24" font-weight="700" class="t1">{_usd(s.cost)}</text>')
-        y += 14
-        o.append(_reason_bar(ix, y, iw, 8, s.cost_by_reason, total))
-        share = s.cost / total if total else 0.0
-        y += 24
-        o.append(f'<text x="{ix:.1f}" y="{y}" font-size="11.5" class="t2">全体の {share:.0%}'
-                 f'{" · 試行 " + str(s.attempts) + " 回" if s.attempts > 1 else ""}</text>')
-        y += 18
-        su = s.usage
-        o.append(f'<text x="{ix:.1f}" y="{y}" font-size="11.5" class="t2">入力 {_tokens(su.input)} · '
-                 f"出力 {_tokens(su.output)}</text>")
-        y += 16
-        o.append(f'<text x="{ix:.1f}" y="{y}" font-size="11.5" class="t2">キャッシュ読 {_tokens(su.cache_read)} · '
-                 f"書 {_tokens(su.cache_write)}</text>")
-        y += 14
-        o.append(f'<line x1="{ix:.1f}" y1="{y}" x2="{ix + iw:.1f}" y2="{y}" class="rule"/>')
-        y += 20
-        if not s.gates:
-            o.append(f'<text x="{ix:.1f}" y="{y + 4}" font-size="11.5" class="t2">ゲートなし</text>')
-        for g in s.gates:  # 1 つのゲートに 2 行: 記号と名前 / 結果と落ちた時の扱い
-            o.append(f"<g><title>{_x(g.gate)}: {_x(g.label)} [{_x(g.on_fail)}]</title>")
-            o.append(_gate_icon(ix + 7, y, g.tone))
-            o.append(f'<text x="{ix + 20:.1f}" y="{y + 4}" font-size="12" font-weight="600" class="t1">'
-                     f'{_x(_fit(g.gate, iw - 20, 12))}</text>')
-            o.append(f'<text x="{ix + 20:.1f}" y="{y + 20}" font-size="11" class="t2">'
-                     f"{_x(_fit(f'{g.label} · {g.on_fail}', iw - 20, 11))}</text></g>")
-            y += 38
 
-    # 理由別の金額
-    y = legend_top
-    o.append(f'<text x="{pad}" y="{y}" font-size="13" font-weight="700" class="t1">理由別の金額</text>')
-    o.append(_reason_bar(pad, y + 14, width - 2 * pad, 14, run.cost_by_reason, total))
-    lx = pad
-    for reason, cost in run.cost_by_reason.items():
-        label = f"{REASON_LABELS[reason]} ({reason}) {_usd(cost)} · {cost / total if total else 0:.0%}"
-        o.append(f'<rect x="{lx}" y="{y + 42}" width="10" height="10" rx="2" class="r-{reason}"/>'
-                 f'<text x="{lx + 16}" y="{y + 51}" font-size="12" class="t1">{_x(label)}</text>')
-        lx += 16 + _width(label) * 7.2 + 28
-    notes = []
-    if run.mismatches:
-        c = run.mismatches[0]
-        more = f" ほか {len(run.mismatches) - 1} 件" if len(run.mismatches) > 1 else ""
-        notes.append(f"頼んだモデルと応えたモデルの食い違い: {c.stage} ({c.model_requested} → {c.model_served}){more}")
-    if run.uncosted:
-        notes.append(f"料金表に無いモデルの呼び出し {len(run.uncosted)} 件 (金額に入っていない)")
-    for k, note in enumerate(notes):
-        ny = y + 78 + 18 * k
-        o.append(_gate_icon(pad + 7, ny - 4, "warning"))
-        o.append(f'<text x="{pad + 20}" y="{ny}" font-size="12" class="t1">{_x(note)}</text>')
-    o.append("</svg>")
-    return "\n".join(o) + "\n"
+def render_svg(run: RunSummary) -> str:
+    """README に貼る 1 枚。上から「3 つの数字 → 金額の内訳の棒 → ステージの台帳」。"""
+    W, P = _W, _PAD
+    right = W - P
+    total = run.total_cost
+    o: list[str] = []
+
+    # 見出し: パイプライン名・実行の ID・料金表 / 右端に gateledger
+    name = _fit(run.pipeline, 280, 15)
+    id_x = P + _text_w(name, 15) + 12
+    o.append(f'<text x="{P}" y="48" font-size="15" font-weight="600" class="t1 mono">{_x(name)}</text>')
+    o.append(
+        f'<text x="{id_x:.1f}" y="48" font-size="13" class="t2"><tspan class="mono">{_x(run.run_id)}</tspan>'
+        f" ・ 料金表 {_x(run.prices)}</text>"
+    )
+    o.append(f'<text x="{right}" y="48" font-size="13" text-anchor="end" class="t2">gateledger</text>')
+    o.append(f'<line x1="{P}" y1="64.5" x2="{right}" y2="64.5" class="rule"/>')
+
+    # 3 つの数字
+    columns = _summary_columns(run)
+    n_lines = max(len(c[3]) for c in columns)
+    last_sub = 170 + 18 * (n_lines - 1)
+    for k, (heading, value, cls, subs) in enumerate(columns):
+        cx = P + k * 256
+        if k:
+            o.append(f'<line x1="{cx - 15.5}" y1="78" x2="{cx - 15.5}" y2="{last_sub + 8}" class="rule"/>')
+        size = min(44.0, 224 / max(1.0, _text_w(value, 1, 0.7)))  # 長い時だけ縮める
+        o.append(f'<text x="{cx}" y="96" font-size="20" font-weight="600" class="t2">{_x(heading)}</text>')
+        o.append(f'<text x="{cx}" y="146" font-size="{size:.1f}" font-weight="700" class="{cls}">{_x(value)}</text>')
+        for j, (text, sub_cls) in enumerate(subs):
+            o.append(f'<text x="{cx}" y="{170 + 18 * j}" font-size="13" class="{sub_cls}">{_x(text)}</text>')
+
+    # 金額の内訳の棒
+    bar_y = last_sub + 26
+    o.append(_bar(P, bar_y, right - P, 12, run.cost_by_reason, total))
+    o.append(_bar_labels(P, bar_y + 32, right - P, run.cost_by_reason, total))
+
+    # ステージの台帳
+    head_y = bar_y + 72
+    o.append(f'<text x="{P + 28}" y="{head_y}" font-size="12" class="t2">ステージ・モデル</text>')
+    o.append(f'<text x="334" y="{head_y}" font-size="12" class="t2">ゲート</text>')
+    o.append(f'<text x="{right}" y="{head_y}" font-size="12" text-anchor="end" class="t2">金額</text>')
+    top = head_y + 10.5
+    for i, s in enumerate(run.stages):
+        o.append(f'<line x1="{P}" y1="{top}" x2="{right}" y2="{top}" class="rule"/>')
+        y = top + 22
+        o.append(f'<text x="{P}" y="{y}" font-size="12" class="t2 mono">{i + 1:02d}</text>')
+        o.append(
+            f'<text x="{P + 28}" y="{y}" font-size="14" font-weight="600" class="t1 mono">'
+            f"{_x(_fit(s.name, 236, 14))}</text>"
+        )
+        model = _x(_fit(s.model, 236, 12.5)) if s.model else "LLM なし"
+        o.append(f'<text x="{P + 28}" y="{y + 18}" font-size="12.5" class="t2 mono">{model}</text>')
+        left_last = y + 18
+        if s.mismatched:
+            served = ", ".join(m for m in s.served if m != s.model)
+            o.append(
+                f'<text x="{P + 28}" y="{y + 36}" font-size="12.5" font-weight="600" class="warn">→ '
+                f'<tspan class="mono">{_x(_fit(served, 160, 12.5))}</tspan> が応えた</text>'
+            )
+            left_last = y + 36
+
+        rows: list[str] = []
+        for g in s.gates:
+            gy = y + 22 * len(rows)
+            rows.append(
+                f"<g><title>{_x(g.gate)}: {_x(g.label)} (落ちた時 {_x(g.on_fail)})</title>{_icon(322, gy - 4.5, g)}"
+                f'<text x="334" y="{gy}" font-size="13" class="t1 mono">{_x(_fit(g.gate, 156, 13))}</text>'
+                f'<text x="500" y="{gy}" font-size="12.5" class="{_TONE_CLASS[g.tone]}">{_x(g.label)}</text></g>'
+            )
+        if s.status == "error":
+            rows.append(f'<text x="334" y="{y + 22 * len(rows)}" font-size="12.5" class="stop">例外で終了</text>')
+        if not rows:
+            rows.append(f'<text x="334" y="{y}" font-size="13" class="t2">—</text>')
+        o.extend(rows)
+        right_last = y + 22 * (len(rows) - 1)
+
+        cost = s.cost
+        if cost and total > 0:  # 小さい棒: 全体に占める割合。中を初回と、それ以外に分ける
+            o.append(_bar(636, y - 9, 60, 6, s.cost_by_reason, total))
+        o.append(
+            f'<text x="{right}" y="{y}" font-size="14" font-weight="600" text-anchor="end" class="t1">'
+            f"{_stage_usd(s)}</text>"
+        )
+        top = max(left_last, right_last) + 14.5
+
+    height = int(top + 14)
+    word = _status_word(run)[0]
+    desc = (
+        f"{run.pipeline} の実行 {run.run_id}。{word}。合計 {_total_usd(run)}、うちやり直し "
+        f"{_pct(_extra_cost(run), total)}。ステージ {len(run.stages)} 段の金額とゲートの合否。"
+    )
+    frame = [
+        (
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{height}" '
+            f'viewBox="0 0 {W} {height}" role="img" aria-labelledby="title desc">'
+        ),
+        f'<title id="title">gateledger 実行レポート: {_x(run.pipeline)} ({_x(run.run_id)})</title>',
+        f'<desc id="desc">{_x(desc)}</desc>',
+        f"<style>{_SVG_STYLE}</style>",
+        f'<rect x="0.5" y="0.5" width="{W - 1}" height="{height - 1}" rx="8" class="bg"/>',
+    ]
+    return "\n".join([*frame, *o, "</svg>"]) + "\n"
 
 
 # ---------------------------------------------------------------- HTML (表つきの 1 枚)
 
-_HTML_STYLE = """
-:root{--bg:#ffffff;--text:#191919;--muted:#666666;--rule:#e2e2e2;--head:#f7f7f7}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#191919;--text:#efefef;--muted:#9c9c9c;--rule:#383838;--head:#222222}}
-:root[data-theme="dark"]{--bg:#191919;--text:#efefef;--muted:#9c9c9c;--rule:#383838;--head:#222222}
-body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 "Hiragino Sans","Noto Sans JP","Yu Gothic UI",system-ui,sans-serif}
-main{max-width:960px;margin:0 auto;padding:24px 16px 48px}
-svg{max-width:100%;height:auto;display:block}
-h2{font-size:15px;margin:32px 0 8px}
-.scroll{overflow-x:auto}
-table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
-th,td{padding:6px 10px;border-bottom:1px solid var(--rule);text-align:left;white-space:nowrap}
-th{background:var(--head);font-weight:600;color:var(--muted)}
-td.n{text-align:right}td.wrap{white-space:normal}
+_HTML_STYLE = f"""
+:root{{--bg:#ffffff;--text:#191919;--muted:#5c5c5c;--rule:#d9d9d9;--head:#f6f6f6;--warn:#bc4c00;--stop:#cf222e}}
+@media (prefers-color-scheme:dark){{:root:not([data-theme="light"]){{--bg:#161616;--text:#ededed;--muted:#a3a3a3;
+--rule:#333333;--head:#1f1f1f;--warn:#f0883e;--stop:#f85149}}}}
+:root[data-theme="dark"]{{--bg:#161616;--text:#ededed;--muted:#a3a3a3;--rule:#333333;--head:#1f1f1f;--warn:#f0883e;
+--stop:#f85149}}
+body{{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 {_SANS}}}
+main{{max-width:800px;margin:0 auto;padding:24px 16px 48px}}
+h1{{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}}
+svg{{width:100%;height:auto;display:block}}
+h2{{font-size:15px;margin:32px 0 8px}}
+.scroll{{overflow-x:auto}}.scroll:focus-visible{{outline:2px solid var(--text);outline-offset:2px}}
+table{{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}}
+th,td{{padding:6px 10px;border-bottom:1px solid var(--rule);text-align:left;white-space:nowrap;vertical-align:top}}
+th{{background:var(--head);font-weight:600;color:var(--muted)}}
+td.n{{text-align:right}}td.wrap{{white-space:normal;min-width:16em}}
+.mono{{font-family:{_MONO};font-size:13px}}.warn{{color:var(--warn)}}.stop{{color:var(--stop)}}
 """
+
+Cell = str | tuple[str, str]  # 文字か (文字, class)
+
+
+def _table(label: str, header: list[str], rows: list[list[Cell]], numeric: set[int], wrap: int | None = None) -> str:
+    def td(i: int, cell: Cell) -> str:
+        text, cls = cell if isinstance(cell, tuple) else (cell, "")
+        classes = " ".join(c for c in (cls, "n" if i in numeric else "", "wrap" if i == wrap else "") if c)
+        return f'<td class="{classes}">{_x(text)}</td>' if classes else f"<td>{_x(text)}</td>"
+
+    head = "".join(f"<th>{_x(h)}</th>" for h in header)
+    body = "".join("<tr>" + "".join(td(i, c) for i, c in enumerate(r)) + "</tr>" for r in rows)
+    return (
+        f'<div class="scroll" tabindex="0" role="region" aria-label="{_x(label)}">'
+        f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>"
+    )
 
 
 def render_html(run: RunSummary) -> str:
-    def table(header: list[str], rows: list[list[str]], numeric: set[int]) -> str:
-        head = "".join(f"<th>{_x(h)}</th>" for h in header)
-        body = "".join(
-            "<tr>" + "".join(
-                f'<td class="{"n" if i in numeric else "wrap" if i == len(r) - 1 else ""}">{_x(c)}</td>'
-                for i, c in enumerate(r)
-            ) + "</tr>"
-            for r in rows
-        )
-        return f'<div class="scroll"><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>'
-
-    gates = [
-        [g.stage, g.gate, g.on_fail, f"{GATE_MARK[g.tone]} {g.label}", " → ".join(g.verdicts),
-         g.waive_reason or (_findings_text(g.first_findings) if "fail" in g.verdicts else "")]
-        for s in run.stages for g in s.gates
+    gates: list[list[Cell]] = [
+        [
+            (f"{g.mark} {g.label}", {"warning": "warn", "critical": "stop"}.get(g.tone, "")),
+            (g.stage, "mono"),
+            (g.gate, "mono"),
+            (g.on_fail, "mono"),
+            " → ".join(VERDICT_LABELS[v] for v in g.verdicts),
+            g.waive_reason or (_findings_text(g.first_findings) if "fail" in g.verdicts else ""),
+        ]
+        for s in run.stages
+        for g in s.gates
     ]
-    calls = [
-        [c.stage, str(c.attempt), c.reason, c.model_requested,
-         c.model_served + (" (食い違い)" if c.mismatch else ""), f"{c.usage.input:,}", f"{c.usage.output:,}",
-         f"{c.usage.cache_read:,}", _usd(c.cost_usd), f"{c.latency_ms:,} ms"]
-        for c in run.calls
+    show_time = any(c.latency_ms for c in run.calls)  # 偽物の LLM などで全部 0 の時は列を出さない
+    calls: list[list[Cell]] = []
+    for c in run.calls:
+        row: list[Cell] = [
+            (c.stage, "mono"),
+            str(c.attempt),
+            REASON_LABELS[c.reason],
+            (c.model_requested, "mono"),
+            (c.model_served + (" (食い違い)" if c.mismatch else ""), "mono warn" if c.mismatch else "mono"),
+            f"{c.usage.input:,}",
+            f"{c.usage.output:,}",
+            f"{c.usage.cache_read:,}",
+            _usd(c.cost_usd),
+        ]
+        calls.append([*row, f"{c.latency_ms:,} ms"] if show_time else row)
+    call_head = ["ステージ", "試行", "理由", "頼んだモデル", "応えたモデル", "入力", "出力", "キャッシュ読み", "金額"]
+    reasons: list[list[Cell]] = [
+        [f"{REASON_LABELS[r]} ({r})", _usd(v), _pct(v, run.total_cost)] for r, v in run.cost_by_reason.items()
     ]
-    total = run.total_cost or 1.0
-    reasons = [[r, REASON_LABELS[r], _usd(v), f"{v / total:.1%}"] for r, v in run.cost_by_reason.items()]
-    return f"""<!doctype html>
-<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>実行のレポート</title><style>{_HTML_STYLE}</style></head>
-<body><main>
-{render_svg(run)}
-<h2>ゲート</h2>
-{table(["ステージ", "ゲート", "落ちた時", "結果", "試行ごとの判定", "指摘・免除の理由"], gates, set())}
-<h2>呼び出し</h2>
-{table(["ステージ", "試行", "理由", "頼んだモデル", "応えたモデル", "入力", "出力", "キャッシュ読", "金額", "時間"],
-       calls, {1, 5, 6, 7, 8, 9})}
-<h2>理由別の金額</h2>
-{table(["理由", "", "金額", "割合"], reasons, {2, 3})}
-</main></body></html>
-"""
+    parts = [
+        "<!doctype html>",
+        '<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
+        f"<title>{_x(run.pipeline)} 実行レポート</title><style>{_HTML_STYLE}</style></head>",
+        f"<body><main><h1>{_x(run.pipeline)} 実行レポート ({_x(run.run_id)})</h1>",
+        render_svg(run),
+        "<h2>ゲート</h2>",
+        _table(
+            "ゲートの表",
+            ["結果", "ステージ", "ゲート", "落ちた時", "試行ごとの判定", "指摘・免除の理由"],
+            gates,
+            set(),
+            wrap=5,
+        ),
+        "<h2>呼び出し</h2>",
+        _table(
+            "呼び出しの表",
+            call_head + (["時間"] if show_time else []),
+            calls,
+            {1, 5, 6, 7, 8, 9},
+        ),
+        "<h2>理由別の金額</h2>",
+        _table("理由別の金額の表", ["理由", "金額", "割合"], reasons, {1, 2}),
+        "</main></body></html>",
+    ]
+    return "\n".join(parts) + "\n"

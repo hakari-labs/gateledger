@@ -38,6 +38,10 @@ class Gate:
         result = self.check(output, stage_input)
         if isinstance(result, bool):
             return result, []
+        if result is None or isinstance(result, (str, dict)):  # 1 字ずつ・キーだけの指摘に化けるのを止める
+            raise TypeError(
+                f"ゲート {self.name!r} の check は bool か指摘の list を返してください: {type(result).__name__}"
+            )
         findings = list(result)
         return not findings, findings
 

@@ -1,9 +1,10 @@
+import time
+
 import pytest
-
-from gateledger import Gate, GateBlocked
-from gateledger.records import CallRecord, GateRecord, RunEnd, StageRecord, fingerprint
-
 from conftest import reply
+
+from gateledger import FakeReply, Gate, GateBlocked, UnknownModelError, Usage
+from gateledger.records import CallRecord, GateRecord, RunEnd, StageRecord, fingerprint
 
 
 def records_of(pipe, kind):
@@ -146,3 +147,55 @@ def test_ステージの例外は記録してから投げ直す(make_pipe):
 def test_指紋はキーの順に依らない():
     assert fingerprint({"a": 1, "b": [1, 2]}) == fingerprint({"b": [1, 2], "a": 1})
     assert fingerprint({"a": 1}) != fingerprint({"a": 2})
+
+
+@pytest.mark.parametrize("bad", ["出典に無い引用", {"quote": "x"}, None])
+def test_ゲートがboolでも列でもない物を返すと原因の分かるエラー(make_pipe, bad):
+    pipe = make_pipe()
+
+    @pipe.stage("a")
+    def a(ctx, x):
+        return x
+
+    pipe.gate("a", Gate("g", check=lambda out, _: bad, on_fail="record"))
+    with pytest.raises(TypeError, match="'g' の check は bool か指摘の list"):
+        pipe.run("q")
+
+
+def test_断られた応答は記録してから止める(make_pipe):
+    pipe = make_pipe(FakeReply("", Usage(input=100, output=0), stop_reason="refusal"))
+
+    @pipe.stage("a", model="claude-haiku-5-5")
+    def a(ctx, x):
+        return ctx.llm.complete([{"role": "user", "content": x}]).text
+
+    with pytest.raises(RuntimeError, match="refusal"):
+        pipe.run("q")
+    [call] = records_of(pipe, CallRecord)
+    assert call.stop_reason == "refusal" and call.cost_usd > 0  # 払った分は残る
+
+
+def test_呼び出しの時に渡したモデルも払う前に料金表で確かめる(make_pipe):
+    pipe = make_pipe(reply())
+
+    @pipe.stage("a", model="claude-haiku-5-5")
+    def a(ctx, x):
+        return ctx.llm.complete([{"role": "user", "content": x}], model="claude-imaginary-9").text
+
+    with pytest.raises(UnknownModelError):
+        pipe.run("q")
+    assert pipe.llm.requests == []  # 受け口は呼ばれていない
+    assert records_of(pipe, CallRecord) == []
+
+
+def test_続けて始めた実行はlatestが後の方を返す(make_pipe):
+    pipe = make_pipe()
+
+    @pipe.stage("a")
+    def a(ctx, x):
+        return x
+
+    first = pipe.run("q").run_id
+    time.sleep(0.002)
+    second = pipe.run("q").run_id
+    assert pipe.ledger.runs() == [first, second] and pipe.ledger.latest() == second

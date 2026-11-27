@@ -23,14 +23,23 @@ HERE = Path(__file__).parent
 
 # 小さな文書 (作者が書いた例文。実在のマニュアルの本文ではない)
 CHUNKS = [
-    {"source_id": "DEMO-TM-01", "page": 12,
-     "text": "Engine cranks but will not start. Probable cause: fuel filter clogged. "
-             "Corrective action: drain water from the filter and replace the element."},
-    {"source_id": "DEMO-TM-01", "page": 13,
-     "text": "WARNING: Stop the engine and let it cool before opening the fuel system. "
-             "Fuel spray can ignite on hot surfaces."},
-    {"source_id": "DEMO-TM-02", "page": 41,
-     "text": "Engine cranks slowly or not at all. Probable cause: low battery charge."},
+    {
+        "source_id": "DEMO-TM-01",
+        "page": 12,
+        "text": "Engine cranks but will not start. Probable cause: fuel filter clogged. "
+        "Corrective action: drain water from the filter and replace the element.",
+    },
+    {
+        "source_id": "DEMO-TM-01",
+        "page": 13,
+        "text": "WARNING: Stop the engine and let it cool before opening the fuel system. "
+        "Fuel spray can ignite on hot surfaces.",
+    },
+    {
+        "source_id": "DEMO-TM-02",
+        "page": 41,
+        "text": "Engine cranks slowly or not at all. Probable cause: low battery charge.",
+    },
 ]
 
 
@@ -71,6 +80,7 @@ def build(llm: FakeProvider, runs_dir: Path) -> Pipeline:
 
 def quotes_in_sources(answer: dict, found: dict) -> list[dict]:
     """各引用が、指した出典の文字に実在するか (空白と大文字小文字を揃えて部分一致)。"""
+
     def norm(s: str) -> str:
         return " ".join(s.lower().split())
 
@@ -93,23 +103,31 @@ def warnings_carried(answer: dict, found: dict) -> list[str]:
 
 def demo_replies() -> list[FakeReply]:
     cause = {"rank": 1, "cause": "燃料フィルターの詰まり", "next_check": "水抜きとエレメントの交換 (12 頁)"}
-    first = {"causes": [{**cause, "evidence": [
-        {"source_id": "DEMO-TM-01", "page": 12, "quote": "Fuel filter clogged with water"}]}]}
-    fixed = {"causes": [{**cause, "evidence": [
-        {"source_id": "DEMO-TM-01", "page": 12, "quote": "fuel filter clogged"}]}]}
+    first = {
+        "causes": [
+            {**cause, "evidence": [{"source_id": "DEMO-TM-01", "page": 12, "quote": "Fuel filter clogged with water"}]}
+        ]
+    }
+    fixed = {
+        "causes": [{**cause, "evidence": [{"source_id": "DEMO-TM-01", "page": 12, "quote": "fuel filter clogged"}]}]
+    }
     return [
-        FakeReply('{"terms": "engine cranks start fuel", "equipment": "excavator"}',
-                  Usage(input=1_500, output=300)),
+        FakeReply(
+            '{"terms": "engine cranks start fuel", "equipment": "standby generator"}', Usage(input=1_500, output=300)
+        ),
         FakeReply(json.dumps(first, ensure_ascii=False), Usage(input=6_000, output=1_000)),
         FakeReply(json.dumps(fixed, ensure_ascii=False), Usage(input=2_200, output=1_000, cache_read=5_000)),
-        FakeReply("燃料フィルターの詰まりが最も疑わしい。水抜きとエレメントの交換から確かめる。",
-                  Usage(input=1_800, output=400), served="claude-sonnet-5"),
+        FakeReply(
+            "燃料フィルターの詰まりが最も疑わしい。水抜きとエレメントの交換から確かめる。",
+            Usage(input=1_800, output=400),
+            served="claude-sonnet-5",
+        ),
     ]
 
 
 def main(runs_dir: Path = HERE / "runs", out_dir: Path = HERE.parent / "docs") -> str:
     pipe = build(FakeProvider(demo_replies()), runs_dir)
-    result = pipe.run("油圧ショベルのエンジンがクランクするが掛からない")
+    result = pipe.run("非常用発電機のディーゼルエンジンがクランクするが掛からない")
     run = summarize(pipe.ledger.read(result.run_id))
     sys.stdout.write(render_text(run))
     out_dir.mkdir(parents=True, exist_ok=True)

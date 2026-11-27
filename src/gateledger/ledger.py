@@ -5,6 +5,7 @@ from __future__ import annotations
 import secrets
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from . import __version__
 from .prices import PriceTable
@@ -12,8 +13,9 @@ from .records import CallRecord, Record, RunEnd, RunStart, record_adapter
 
 
 def new_run_id() -> str:
-    """時刻 + 乱数 4 桁。ファイル名に使えて、名前の順が時刻の順になる。"""
-    return datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(2)
+    """時刻 (ミリ秒まで) + 乱数 4 桁。ファイル名に使えて、名前の順が時刻の順になる。"""
+    t = datetime.now(UTC)
+    return t.strftime("%Y%m%dT%H%M%S") + f"{t.microsecond // 1000:03d}Z-" + secrets.token_hex(2)
 
 
 class RunWriter:
@@ -30,7 +32,7 @@ class RunWriter:
         if isinstance(record, CallRecord) and record.cost_usd is not None:
             self.cost_usd += record.cost_usd
 
-    def end(self, status: str, error: str | None = None) -> None:
+    def end(self, status: Literal["ok", "blocked", "error"], error: str | None = None) -> None:
         self.write(RunEnd(run_id=self.run_id, status=status, error=error))
 
 
@@ -44,7 +46,7 @@ class Ledger:
     def open_run(self, pipeline: str, prices: PriceTable) -> RunWriter:
         self.root.mkdir(parents=True, exist_ok=True)
         run_id = new_run_id()
-        while self.path(run_id).exists():  # 同じ秒に 2 本始めた時だけ引き直す
+        while self.path(run_id).exists():  # 同じミリ秒に 2 本始めた時だけ引き直す
             run_id = new_run_id()
         writer = RunWriter(self.path(run_id), run_id)
         writer.write(RunStart(run_id=run_id, pipeline=pipeline, prices=prices.as_of, version=__version__))

@@ -34,7 +34,8 @@ cache_read = 0.05
 cache_write = 0.625
 
 # 前の世代。サーバー側の振り替え (fallbacks) で応えることがあるので入れておく。
-# Opus 5・Sonnet 5 のキャッシュ読みは入力の 0.1 倍を倍率から計算した。
+# Opus 5.5・Fable 5.2 の既定 ("default") の振り替え先は Opus 4.8 と Opus 5 (サイバーの分類で断られた時は Opus 4.8)。
+# Opus 5・Sonnet 5・Opus 4.8 のキャッシュ読みは入力の 0.1 倍、キャッシュ書き込みは入力の 1.25 倍を倍率から計算した。
 [models."claude-opus-5"]
 input = 5.00
 output = 25.00
@@ -52,3 +53,16 @@ input = 8.00
 output = 40.00
 cache_read = 0.20
 cache_write = 10.00
+
+# Fable 5.1 のキャッシュ読みは表の値 (入力の 0.025 倍)。
+[models."claude-fable-5-1"]
+input = 10.00
+output = 50.00
+cache_read = 0.25
+cache_write = 12.50
+
+[models."claude-opus-4-8"]
+input = 5.00
+output = 25.00
+cache_read = 0.50
+cache_write = 6.25

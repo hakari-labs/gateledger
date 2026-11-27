@@ -21,7 +21,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     ledger = Ledger(args.dir)
-    run = summarize(ledger.read(args.run_id or ledger.latest()))
+    try:
+        run = summarize(ledger.read(args.run_id or ledger.latest()))
+    except FileNotFoundError as e:
+        parser.error(f"{e} (記録の置き場は --dir で指定する)")
     sys.stdout.write(render_text(run))
     for path, render in ((args.svg, render_svg), (args.html, render_html)):
         if path is not None:

@@ -13,8 +13,8 @@ requires-python = ">=3.11"
 dependencies = ["pydantic>=2.7"]
 
 [project.optional-dependencies]
-anthropic = ["anthropic>=1.0"]
-dev = ["pytest>=8"]
+anthropic = ["anthropic>=1.0"]  # 振り替え (beta の fallbacks 引数) は 1.0.0 から入っている
+dev = ["pytest>=8", "ruff>=0.17", "mypy>=2.4", "anthropic>=1.0"]  # 開発と CI の版は uv.lock で固定する
 
 [project.scripts]
 gateledger = "gateledger.cli:main"
@@ -24,3 +24,11 @@ packages = ["src/gateledger"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.mypy]
+strict = true
+files = ["src/gateledger"]

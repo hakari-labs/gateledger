@@ -1,10 +1,9 @@
 from types import SimpleNamespace
 
 import pytest
+from conftest import reply
 
 from gateledger import AnthropicProvider, FakeProvider
-
-from conftest import reply
 
 
 def test_偽物は順に返し使い切るとエラー():
@@ -19,8 +18,9 @@ def _response(model):
         model=model,
         stop_reason="end_turn",
         content=[SimpleNamespace(type="thinking"), SimpleNamespace(type="text", text="答え")],
-        usage=SimpleNamespace(input_tokens=10, output_tokens=5, cache_read_input_tokens=None,
-                              cache_creation_input_tokens=3),
+        usage=SimpleNamespace(
+            input_tokens=10, output_tokens=5, cache_read_input_tokens=None, cache_creation_input_tokens=3
+        ),
     )
 
 

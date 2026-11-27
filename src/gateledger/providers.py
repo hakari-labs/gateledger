@@ -11,14 +11,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from .prices import Usage
 
 
 class Completion(BaseModel):
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-
     text: str
     model_served: str  # 応答の側に書いてあったモデル。頼んだモデルと違うことがある
     usage: Usage
@@ -71,7 +69,9 @@ class AnthropicProvider:
     トークンを応えたモデルの単価で計算する (週 1 の範囲の近似)。振り替えを使わない時は None を渡す。
     """
 
-    def __init__(self, client: Any = None, *, max_tokens: int = 16_000, fallbacks: str | list | None = "default"):
+    def __init__(
+        self, client: Any = None, *, max_tokens: int = 16_000, fallbacks: str | list[dict[str, Any]] | None = "default"
+    ) -> None:
         if client is None:
             try:
                 import anthropic
