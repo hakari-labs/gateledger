@@ -6,17 +6,18 @@ It records both the model you asked for and the model that answered, and a judge
 ![Report for one run: pass/fail, total cost and the share spent on retries at the top, then a cost breakdown bar, then cost and gate results per stage](https://raw.githubusercontent.com/<owner>/gateledger/main/docs/report.svg)
 
 The image above comes from `examples/diagnose.py` run against a fake LLM, so its numbers are illustrative.
-Measured results on the example app (an equipment-maintenance QA agent, 202 held-out questions) will be added here after the one-shot test-set evaluation.
+Measured once on the held-out test set of the example app ([maint-agent](https://github.com/<owner>/maint-agent), an equipment-maintenance QA agent; 192 questions, 95% bootstrap CI). The questions were checked by a panel of two LLMs, not by people, and 10 of the original 202 that the panel flagged were not run:
 
-<!-- TODO(main): テスト用の評価が済んだら、下の表のコメントを外して数字を入れる (maint-agent/eval/test_report.md から写す)
-Measured on the example app ([maint-agent](https://github.com/<owner>/maint-agent), 202 held-out questions, 95% CI):
-
-| Fabricated quotes (before the check) | Unsupported claims | Wrong answers to unanswerable questions | Cost per question | Share of cost spent on retries |
+| Fabricated quotes (before the check) | Unsupported claims (judge estimate) | Wrong answers to unanswerable questions | Cost per question | Share of cost spent on retries |
 |---|---|---|---|---|
-| ◯% (◯% recovered by one repair) | ◯% (±◯) | ◯% (±◯) | $◯ | ◯% |
+| 1.9% [0.9, 3.0] (all 18 affected answers recovered by one repair) | 69.0% [64.3, 73.4] (target 5%, missed) | 16.3% [6.1, 26.5] (target 10%, missed) | $0.174 [0.160, 0.188] at Bedrock list prices | 5.7% [3.2, 8.4] |
 
-Judge vs. human agreement: κ = ◯ (150 labels). [Evaluation report](…) · [Article](…)
--->
+| Judge agreement (150 labels) | Cohen's κ |
+|---|---|
+| Judge vs. model panel (2 LLMs, not human) | 0.85 [0.75, 0.93] |
+| Judge vs. human | not measured |
+
+Because the judge is calibrated only on model-panel labels, it has no power to block, and the unsupported-claim rate is an estimate. [Evaluation report](https://github.com/<owner>/maint-agent/blob/main/eval/test_report.md)
 
 ```bash
 pip install gateledger
