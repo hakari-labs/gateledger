@@ -36,7 +36,7 @@ def test_理由別とステージ別の金額(make_pipe):
     answer, summary = run.stages
     assert answer.cost_by_reason == pytest.approx({"initial": 4.0, "repair": 2.0})
     assert answer.attempts == 2
-    assert [g.label for g in answer.gates] == ["直して合格 (1 回)"]
+    assert [g.label for g in answer.gates] == ["pass (repaired)"]
     assert summary.mismatched and summary.served == ["claude-sonnet-5"]
 
 
@@ -45,8 +45,8 @@ def test_食い違いはレポートに出る(make_pipe):
     [c] = run.mismatches
     assert (c.stage, c.model_requested, c.model_served) == ("summary", "claude-sonnet-5-5", "claude-sonnet-5")
     text = render_text(run)
-    assert "claude-sonnet-5-5 を頼み、claude-sonnet-5 が応えた" in text
-    assert "直して合格" in text and "repair" in text
+    assert "asked for claude-sonnet-5-5, claude-sonnet-5 answered" in text
+    assert "pass (repaired)" in text and "repair" in text
 
 
 def test_svgとhtmlを書き出せる(make_pipe, tmp_path):
@@ -97,7 +97,7 @@ def test_止まった実行は上の段に停止と止めたゲートが出る(m
     with pytest.raises(GateBlocked):
         pipe.run("q")
     svg = render_svg(summarize(pipe.ledger.read(pipe.ledger.latest())))
-    assert "停止" in svg and "a / is_good で停止" in svg and "不合格 (停止)" in svg
+    assert "Stopped" in svg and "stopped at a / is_good" in svg and "fail (stopped)" in svg
 
 
 def test_やり直しの理由が小さく並んでも棒の下の名前は重ならない():

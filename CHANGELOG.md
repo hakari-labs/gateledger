@@ -20,6 +20,6 @@ First public release.
 
 ### Known limitations
 
-- Reports, CLI help and error messages are in Japanese.
+- Exception messages raised by the library are in Japanese. Reports, CLI output and the reasons recorded on judge verdicts (`advisory_reason`) are in English.
 - Fallback calls are not yet recorded separately from the original call; the total uses the served model's price.
 - Verdict reuse reads the JSONL ledger directly (no SQLite index yet).

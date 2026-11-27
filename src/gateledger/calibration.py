@@ -48,17 +48,17 @@ class Calibration(BaseModel):
     def shortfall(self) -> str | None:
         """止める権限の線に届かない理由。届いていれば None。"""
         if self.kappa is None:
-            return f"κ を出せない ({self.n} 件で、どちらかの判定が全部同じ)"
+            return f"κ cannot be computed ({self.n} labels; one side gave the same verdict every time)"
         if self.kappa < MIN_KAPPA:
-            return f"κ {self.kappa:.2f} が {MIN_KAPPA} 未満 ({self.n} 件)"
+            return f"κ {self.kappa:.2f} is below {MIN_KAPPA} ({self.n} labels)"
         if self.n < MIN_LABELS:
-            return f"件数 {self.n} が {MIN_LABELS} 未満 (κ {self.kappa:.2f})"
+            return f"{self.n} labels, fewer than {MIN_LABELS} (κ {self.kappa:.2f})"
         return None
 
     def block_reason(self, allow_panel: bool = False) -> str | None:
         """止める根拠に使えない理由。合議のラベルだけの校正は、allow_panel を明示した時だけ線の判定へ進む。"""
         if self.source == "model_panel" and not allow_panel:
-            return "モデルの合議のラベルだけで校正した (人との一致は測っていない・allow_panel_calibration=True で許す)"
+            return "calibrated on model-panel labels only (agreement with people not measured; allow_panel_calibration=True accepts it)"
         return self.shortfall
 
     def ref(self) -> CalibrationRef:
@@ -117,7 +117,7 @@ def advisory_reason(
 ) -> str | None:
     """判定を止める根拠に使えない理由。使えるなら None。"""
     if served != requested:
-        return f"応えたモデルが頼んだモデルと違う ({requested} を頼み {served} が応えた)"
+        return f"served model differs from the requested one ({requested} requested, {served} answered)"
     if calibration is None:
-        return "校正なし (人のラベルとの一致を測っていない)"
+        return "not calibrated (agreement with human labels not measured)"
     return calibration.block_reason(allow_panel)

@@ -13,8 +13,8 @@ from html import escape
 from .prices import Usage
 from .records import REASONS, CallRecord, Finding, GateRecord, Judgment, Record, RunEnd, RunStart, StageRecord
 
-REASON_LABELS = {"initial": "初回", "repair": "直し", "rejudge": "採点のし直し", "fallback": "振り替え"}
-VERDICT_LABELS = {"pass": "合格", "fail": "不合格", "waived": "免除"}
+REASON_LABELS = {"initial": "initial", "repair": "repair", "rejudge": "re-judge", "fallback": "fallback"}
+VERDICT_LABELS = {"pass": "pass", "fail": "fail", "waived": "waived"}
 
 
 # ---------------------------------------------------------------- 集計
@@ -71,16 +71,16 @@ class GateSummary:
     @property
     def label(self) -> str:
         if self.final == "waived":
-            return "免除"
+            return "waived"
         if self.final == "pass":
-            return "直して合格 (1 回)" if self.repaired else "合格"
+            return "pass (repaired)" if self.repaired else "pass"
         if self.effective_on_fail == "block":
-            return "不合格 (停止)"
+            return "fail (stopped)"
         if self.effective_on_fail == "advisory" and self.judge is not None:
-            return f"不合格 ({_advisory_short(self.judge)})"
+            return f"fail ({_advisory_short(self.judge)})"
         if self.on_fail == "repair":
-            return "直しても不合格" if len(self.verdicts) > 1 else "不合格"
-        return "不合格 (記録のみ)"
+            return "fail after repair" if len(self.verdicts) > 1 else "fail"
+        return "fail (recorded)"
 
 
 @dataclass
@@ -266,36 +266,36 @@ def _findings_text(findings: list[Finding]) -> str:
     parts = []
     for f in findings:
         if isinstance(f, dict):
-            rest = "・".join(str(v) for k, v in f.items() if k != "reason")
+            rest = " · ".join(str(v) for k, v in f.items() if k != "reason")
             parts.append(f"{f['reason']}: {rest}" if "reason" in f else rest)
         else:
             parts.append(str(f))
-    return " / ".join(parts) if parts else "(指摘の中身なし)"
+    return " / ".join(parts) if parts else "(no details)"
 
 
 def _advisory_short(j: Judgment) -> str:
     """止める権限が無い理由の短い言い方 (画像のゲートの欄に入る長さ)。"""
     if j.model_served != j.model_requested:
-        return "別モデル"
+        return "other model"
     if j.calibration is None:
-        return "未校正"
-    return "合議の校正のみ" if (j.advisory_reason or "").startswith("モデルの合議") else "校正不足"
+        return "uncalibrated"
+    return "panel labels only" if j.calibration.source == "model_panel" else "below the bar"
 
 
 def _judge_text(j: Judgment) -> str:
     """採点役の判定を 1 行に: 応えたモデル・基準の版・止める権限 (κ と件数)・再利用。"""
     if j.can_block and j.calibration is not None and j.calibration.kappa is not None:
-        panel = "・モデルの合議のラベル" if j.calibration.source == "model_panel" else ""
-        power = f"止める権限あり (κ {j.calibration.kappa:.2f}・{j.calibration.n} 件{panel})"
+        panel = ", model-panel labels" if j.calibration.source == "model_panel" else ""
+        power = f"may block (κ {j.calibration.kappa:.2f}, {j.calibration.n} labels{panel})"
     else:
-        power = f"参考: {j.advisory_reason}"
-    reused = f" · 再利用 (元の実行 {j.reused_from})" if j.reused_from else ""
+        power = f"advisory: {j.advisory_reason}"
+    reused = f" · reused (from run {j.reused_from})" if j.reused_from else ""
     return f"{j.model_served} · {j.rubric} · {power}{reused}"
 
 
 def _reused_text(run: RunSummary) -> str:
     saved = sum(j.saved_usd or 0.0 for j in run.reused)
-    return f"採点役の判定の再利用 {len(run.reused)} 件 (払わずに済んだ {_usd(saved)})"
+    return f"Reused judge verdicts: {len(run.reused)} (saved {_usd(saved)})"
 
 
 def _call_place(c: CallRecord) -> str:
@@ -304,8 +304,8 @@ def _call_place(c: CallRecord) -> str:
 
 def _status_word(run: RunSummary) -> tuple[str, str]:
     """実行の状態の 1 語と、その色の役目。"""
-    return {"ok": ("通過", "ok"), "blocked": ("停止", "stop"), "error": ("エラー", "stop")}.get(
-        run.status, ("中断", "stop")
+    return {"ok": ("Passed", "ok"), "blocked": ("Stopped", "stop"), "error": ("Error", "stop")}.get(
+        run.status, ("Incomplete", "stop")
     )
 
 
@@ -315,17 +315,17 @@ def _status_word(run: RunSummary) -> tuple[str, str]:
 def render_text(run: RunSummary) -> str:
     u = run.total_usage
     lines = [
-        f"gateledger  実行 {run.run_id}  パイプライン {run.pipeline}  状態 {_status_word(run)[0]} ({run.status})",
+        f"gateledger  run {run.run_id}  pipeline {run.pipeline}  status {_status_word(run)[0]} ({run.status})",
         (
-            f"料金表 {run.prices}  合計 {_total_usd(run)}  やり直し {_pct(_extra_cost(run), run.total_cost)}  "
-            f"トークン 入力 {u.input:,}・出力 {u.output:,}・キャッシュ 読み {u.cache_read:,}・書き {u.cache_write:,}"
+            f"prices {run.prices}  total {_total_usd(run)}  retries {_pct(_extra_cost(run), run.total_cost)}  "
+            f"tokens in {u.input:,} · out {u.output:,} · cache read {u.cache_read:,} · write {u.cache_write:,}"
         ),
         "",
     ]
     if run.error:
-        lines[1:1] = [f"止まった理由: {run.error}"]
+        lines[1:1] = [f"Stopped because: {run.error}"]
 
-    header = ["ステージ", "モデル (→ 応えたモデル)", "試行", "呼出", "入力", "出力", "キャッシュ読み", "金額"]
+    header = ["Stage", "Model (→ served)", "Tries", "Calls", "Input", "Output", "Cache read", "Cost"]
     rows = [
         [
             s.name,
@@ -339,7 +339,7 @@ def render_text(run: RunSummary) -> str:
         ]
         for s in run.stages
     ]
-    total_row = ["合計", "", "", str(len(run.calls)), f"{u.input:,}", f"{u.output:,}", f"{u.cache_read:,}"]
+    total_row = ["Total", "", "", str(len(run.calls)), f"{u.input:,}", f"{u.output:,}", f"{u.cache_read:,}"]
     rows.append([*total_row, _total_usd(run)])
     widths = [max(_width(row[i]) for row in [header, *rows]) for i in range(len(header))]
     right = [False, False, True, True, True, True, True, True]
@@ -349,45 +349,42 @@ def render_text(run: RunSummary) -> str:
 
     lines += [line(header), "-" * _width(line(header))]
     lines += [line(row) for row in rows[:-1]]
-    lines += ["-" * _width(line(header)), line(rows[-1]), "", "ゲート"]
+    lines += ["-" * _width(line(header)), line(rows[-1]), "", "Gates"]
 
     all_gates = [g for s in run.stages for g in s.gates]
     if not all_gates:
-        lines.append("  (なし)")
+        lines.append("  (none)")
     name_w = max((_width(f"{g.stage} / {g.gate}") for g in all_gates), default=0)
     for g in all_gates:
         detail = ""
         if g.final == "waived":
-            detail = f"理由: {g.waive_reason}"
+            detail = f"Reason: {g.waive_reason}"
         elif g.final == "fail":
-            detail = f"指摘: {_findings_text(g.findings)}"
+            detail = f"Findings: {_findings_text(g.findings)}"
         elif g.repaired:
-            detail = f"1 回目の指摘: {_findings_text(g.first_findings)}"
+            detail = f"First findings: {_findings_text(g.first_findings)}"
         lines.append(
             f"  {g.mark} {_pad(f'{g.stage} / {g.gate}', name_w)}  {_pad(f'[{g.on_fail}]', 8)}  "
-            f"{_pad(g.label, 18)}  {detail}".rstrip()
+            f"{_pad(g.label, 20)}  {detail}".rstrip()
         )
         if g.judge is not None:
-            lines.append(f"    採点役 {_judge_text(g.judge)}")
+            lines.append(f"    judge {_judge_text(g.judge)}")
 
-    lines += ["", "理由別の金額"]
+    lines += ["", "Cost by reason"]
     for reason, cost in run.cost_by_reason.items():
-        lines.append(
-            f"  {_pad(reason, 9)}{_pad(REASON_LABELS[reason], 14)}{_pad(_usd(cost), 10, True)}"
-            f"  {_pad(_pct(cost, run.total_cost), 5, True)}"
-        )
+        lines.append(f"  {_pad(reason, 9)}{_pad(_usd(cost), 10, True)}  {_pad(_pct(cost, run.total_cost), 5, True)}")
     if run.reused:
         lines += ["", _reused_text(run)]
 
     if run.mismatches:
-        lines += ["", f"頼んだモデルと応えたモデルの食い違い ({len(run.mismatches)} 件)"]
+        lines += ["", f"Requested and served model differ ({len(run.mismatches)})"]
         for c in run.mismatches:
             lines.append(
-                f"  {_call_place(c)} (試行 {c.attempt}): {c.model_requested} を頼み、{c.model_served} が応えた"
-                "。金額は応えたモデルの単価で計算"
+                f"  {_call_place(c)} (try {c.attempt}): asked for {c.model_requested}, {c.model_served} answered."
+                " Cost uses the served model's price"
             )
     if run.uncosted:
-        lines += ["", f"料金表に無いモデルで金額を出せなかった呼び出し ({len(run.uncosted)} 件)"]
+        lines += ["", f"Calls without a cost: the model is not in the price table ({len(run.uncosted)})"]
         lines += [f"  {c.stage}: {c.model_served}" for c in run.uncosted]
     return "\n".join(lines) + "\n"
 
@@ -440,16 +437,19 @@ def _fit(text: str, px: float, size: float, em: float = 0.6) -> str:
     return text + "…"
 
 
+_LATIN_EM = 0.54  # 比例の欧文 (sans) の 1 字の幅の見積もり。数字と小文字の平均より少し広め
+
+
 def _pack(parts: list[str], px: float, size: float, max_lines: int = 3) -> list[str]:
-    """短い句を「・」でつなぎ、幅 px で折る。"""
+    """短い句を「 · 」でつなぎ、幅 px で折る。"""
     lines: list[str] = []
     for part in parts:
-        joined = f"{lines[-1]}・{part}" if lines else part
-        if lines and _text_w(joined, size, 0.58) <= px:
+        joined = f"{lines[-1]} · {part}" if lines else part
+        if lines and _text_w(joined, size, _LATIN_EM) <= px:
             lines[-1] = joined
         else:
             lines.append(part)
-    return [_fit(line, px, size, 0.58) for line in lines[:max_lines]]
+    return [_fit(line, px, size, _LATIN_EM) for line in lines[:max_lines]]
 
 
 def _icon(cx: float, cy: float, g: GateSummary) -> str:
@@ -526,50 +526,50 @@ def _summary_columns(run: RunSummary) -> list[tuple[str, str, str, list[tuple[st
     if run.status == "blocked":
         stop = next((g for g in gates if g.final == "fail" and g.effective_on_fail == "block"), None)
         if stop is not None:
-            first.append((f"{stop.stage} / {stop.gate} で停止", "stop"))
+            first.append((f"stopped at {stop.stage} / {stop.gate}", "stop"))
     elif run.status == "error":
         broken = next((s.name for s in run.stages if s.status == "error"), None)
-        first += [(f"{broken} で例外" if broken else "例外で終了", "stop"), (str(run.error), "stop")]
+        first += [(f"exception in {broken}" if broken else "ended with an exception", "stop"), (str(run.error), "stop")]
     elif run.status != "ok":
-        first.append(("終わりの記録がありません", "stop"))
+        first.append(("no end record", "stop"))
     passed = sum(g.final == "pass" for g in gates)
     repaired = sum(g.repaired for g in gates)
-    counts = [f"ゲート {len(gates)} 件" if gates else "ゲートなし"]
+    counts = [f"{len(gates)} gates" if gates else "no gates"]
     if passed:
-        counts.append(f"合格 {passed}" + (f" (直して {repaired})" if repaired else ""))
+        counts.append(f"{passed} passed" + (f" ({repaired} repaired)" if repaired else ""))
     for kind, label in (
-        ("record", "記録のみ"),
-        ("advisory", "止める権限なし"),
-        ("repair", "直しても"),
-        ("block", "停止"),
+        ("record", "recorded"),
+        ("advisory", "advisory"),
+        ("repair", "after repair"),
+        ("block", "stopped"),
     ):
         n = sum(g.final == "fail" and g.effective_on_fail == kind for g in gates)
         if n:
-            counts.append(f"不合格 {n} ({label})")
+            counts.append(f"{n} failed ({label})")
     waived = sum(g.final == "waived" for g in gates)
     if waived:
-        counts.append(f"免除 {waived}")
+        counts.append(f"{waived} waived")
     col_w = 224
-    run_lines = [(_fit(t, col_w, 13, 0.58), c) for t, c in first]
+    run_lines = [(_fit(t, col_w, 13, _LATIN_EM), c) for t, c in first]
     run_lines += [(t, "t2") for t in _pack(counts, col_w, 13, max_lines=3 - len(run_lines))]
 
     u = run.total_usage
     cost_lines = [
-        (f"入力 {_tokens(u.input)}・出力 {_tokens(u.output)}", "t2"),
-        (f"キャッシュ 読み {_tokens(u.cache_read)}・書き {_tokens(u.cache_write)}", "t2"),
+        (f"in {_tokens(u.input)} · out {_tokens(u.output)}", "t2"),
+        (f"cache read {_tokens(u.cache_read)} · write {_tokens(u.cache_write)}", "t2"),
     ]
     if run.uncosted:
-        cost_lines.append((f"金額の出ない呼び出し {len(run.uncosted)} 件", "warn"))
+        cost_lines.append((f"{len(run.uncosted)} calls without a cost", "warn"))
 
     total, extra = run.total_cost, _extra_cost(run)
     fixed = [s.name for s in run.stages if s.attempts > 1]
-    retry_lines = [(f"{_usd(extra)} / {_usd(total)}" if extra > 0 else "やり直しなし", "t2")]
+    retry_lines = [(f"{_usd(extra)} / {_usd(total)}" if extra > 0 else "no retries", "t2")]
     if fixed:
-        retry_lines.append((_fit("・".join(fixed) + " を直した", col_w, 13, 0.58), "t2"))
+        retry_lines.append((_fit("retried " + ", ".join(fixed), col_w, 13, _LATIN_EM), "t2"))
     return [
-        ("実行", word, word_cls, run_lines),
-        ("合計", _total_usd(run), "t1", cost_lines),
-        ("やり直し", _pct(extra, total), "warn" if extra > 0 else "t1", retry_lines),
+        ("Run", word, word_cls, run_lines),
+        ("Total", _total_usd(run), "t1", cost_lines),
+        ("Retries", _pct(extra, total), "warn" if extra > 0 else "t1", retry_lines),
     ]
 
 
@@ -586,7 +586,7 @@ def render_svg(run: RunSummary) -> str:
     o.append(f'<text x="{P}" y="48" font-size="15" font-weight="600" class="t1 mono">{_x(name)}</text>')
     o.append(
         f'<text x="{id_x:.1f}" y="48" font-size="13" class="t2"><tspan class="mono">{_x(run.run_id)}</tspan>'
-        f" ・ 料金表 {_x(run.prices)}</text>"
+        f" · prices {_x(run.prices)}</text>"
     )
     o.append(f'<text x="{right}" y="48" font-size="13" text-anchor="end" class="t2">gateledger</text>')
     o.append(f'<line x1="{P}" y1="64.5" x2="{right}" y2="64.5" class="rule"/>')
@@ -612,9 +612,9 @@ def render_svg(run: RunSummary) -> str:
 
     # ステージの台帳
     head_y = bar_y + 72
-    o.append(f'<text x="{P + 28}" y="{head_y}" font-size="12" class="t2">ステージ・モデル</text>')
-    o.append(f'<text x="334" y="{head_y}" font-size="12" class="t2">ゲート</text>')
-    o.append(f'<text x="{right}" y="{head_y}" font-size="12" text-anchor="end" class="t2">金額</text>')
+    o.append(f'<text x="{P + 28}" y="{head_y}" font-size="12" class="t2">Stage · model</text>')
+    o.append(f'<text x="334" y="{head_y}" font-size="12" class="t2">Gates</text>')
+    o.append(f'<text x="{right}" y="{head_y}" font-size="12" text-anchor="end" class="t2">Cost</text>')
     top = head_y + 10.5
     for i, s in enumerate(run.stages):
         o.append(f'<line x1="{P}" y1="{top}" x2="{right}" y2="{top}" class="rule"/>')
@@ -624,14 +624,14 @@ def render_svg(run: RunSummary) -> str:
             f'<text x="{P + 28}" y="{y}" font-size="14" font-weight="600" class="t1 mono">'
             f"{_x(_fit(s.name, 236, 14))}</text>"
         )
-        model = _x(_fit(s.model, 236, 12.5)) if s.model else "LLM なし"
+        model = _x(_fit(s.model, 236, 12.5)) if s.model else "no LLM"
         o.append(f'<text x="{P + 28}" y="{y + 18}" font-size="12.5" class="t2 mono">{model}</text>')
         left_last = y + 18
         if s.mismatched:
             served = ", ".join(m for m in s.served if m != s.model)
             o.append(
-                f'<text x="{P + 28}" y="{y + 36}" font-size="12.5" font-weight="600" class="warn">→ '
-                f'<tspan class="mono">{_x(_fit(served, 160, 12.5))}</tspan> が応えた</text>'
+                f'<text x="{P + 28}" y="{y + 36}" font-size="12.5" font-weight="600" class="warn">→ served by '
+                f'<tspan class="mono">{_x(_fit(served, 160, 12.5))}</tspan></text>'
             )
             left_last = y + 36
 
@@ -639,13 +639,15 @@ def render_svg(run: RunSummary) -> str:
         for g in s.gates:
             gy = y + 22 * len(rows)
             rows.append(
-                f"<g><title>{_x(g.gate)}: {_x(g.label)} (落ちた時 {_x(g.on_fail)})"
-                f"{_x(f'。止めなかった理由: {g.judge.advisory_reason}') if g.effective_on_fail == 'advisory' and g.judge else ''}</title>{_icon(322, gy - 4.5, g)}"
+                f"<g><title>{_x(g.gate)}: {_x(g.label)} (on fail: {_x(g.on_fail)})"
+                f"{_x(f'. Not stopped because: {g.judge.advisory_reason}') if g.effective_on_fail == 'advisory' and g.judge else ''}</title>{_icon(322, gy - 4.5, g)}"
                 f'<text x="334" y="{gy}" font-size="13" class="t1 mono">{_x(_fit(g.gate, 156, 13))}</text>'
                 f'<text x="500" y="{gy}" font-size="12.5" class="{_TONE_CLASS[g.tone]}">{_x(g.label)}</text></g>'
             )
         if s.status == "error":
-            rows.append(f'<text x="334" y="{y + 22 * len(rows)}" font-size="12.5" class="stop">例外で終了</text>')
+            rows.append(
+                f'<text x="334" y="{y + 22 * len(rows)}" font-size="12.5" class="stop">raised an exception</text>'
+            )
         if not rows:
             rows.append(f'<text x="334" y="{y}" font-size="13" class="t2">—</text>')
         o.extend(rows)
@@ -663,15 +665,15 @@ def render_svg(run: RunSummary) -> str:
     height = int(top + 14)
     word = _status_word(run)[0]
     desc = (
-        f"{run.pipeline} の実行 {run.run_id}。{word}。合計 {_total_usd(run)}、うちやり直し "
-        f"{_pct(_extra_cost(run), total)}。ステージ {len(run.stages)} 段の金額とゲートの合否。"
+        f"Run {run.run_id} of {run.pipeline}. {word}. Total {_total_usd(run)}, of which retries "
+        f"{_pct(_extra_cost(run), total)}. Cost and gate results for {len(run.stages)} stages."
     )
     frame = [
         (
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{height}" '
             f'viewBox="0 0 {W} {height}" role="img" aria-labelledby="title desc">'
         ),
-        f'<title id="title">gateledger 実行レポート: {_x(run.pipeline)} ({_x(run.run_id)})</title>',
+        f'<title id="title">gateledger run report: {_x(run.pipeline)} ({_x(run.run_id)})</title>',
         f'<desc id="desc">{_x(desc)}</desc>',
         f"<style>{_SVG_STYLE}</style>",
         f'<rect x="0.5" y="0.5" width="{W - 1}" height="{height - 1}" rx="8" class="bg"/>',
@@ -742,46 +744,44 @@ def render_html(run: RunSummary) -> str:
             str(c.attempt),
             REASON_LABELS[c.reason],
             (c.model_requested, "mono"),
-            (c.model_served + (" (食い違い)" if c.mismatch else ""), "mono warn" if c.mismatch else "mono"),
+            (c.model_served + (" (mismatch)" if c.mismatch else ""), "mono warn" if c.mismatch else "mono"),
             f"{c.usage.input:,}",
             f"{c.usage.output:,}",
             f"{c.usage.cache_read:,}",
             _usd(c.cost_usd),
         ]
         calls.append([*row, f"{c.latency_ms:,} ms"] if show_time else row)
-    call_head = ["ステージ", "試行", "理由", "頼んだモデル", "応えたモデル", "入力", "出力", "キャッシュ読み", "金額"]
-    reasons: list[list[Cell]] = [
-        [f"{REASON_LABELS[r]} ({r})", _usd(v), _pct(v, run.total_cost)] for r, v in run.cost_by_reason.items()
-    ]
+    call_head = ["Stage", "Try", "Reason", "Requested model", "Served model", "Input", "Output", "Cache read", "Cost"]
+    reasons: list[list[Cell]] = [[r, _usd(v), _pct(v, run.total_cost)] for r, v in run.cost_by_reason.items()]
     parts = [
         "<!doctype html>",
-        '<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
-        f"<title>{_x(run.pipeline)} 実行レポート</title><style>{_HTML_STYLE}</style></head>",
-        f"<body><main><h1>{_x(run.pipeline)} 実行レポート ({_x(run.run_id)})</h1>",
+        '<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">',
+        f"<title>{_x(run.pipeline)} run report</title><style>{_HTML_STYLE}</style></head>",
+        f"<body><main><h1>{_x(run.pipeline)} run report ({_x(run.run_id)})</h1>",
         render_svg(run),
-        *([f'<p class="stop reason">止まった理由: {_x(run.error)}</p>'] if run.error else []),
-        "<h2>ゲート</h2>",
+        *([f'<p class="stop reason">Stopped because: {_x(run.error)}</p>'] if run.error else []),
+        "<h2>Gates</h2>",
         (
             _table(
-                "ゲートの表",
-                ["結果", "ステージ", "ゲート", "落ちた時", "試行ごとの判定", "指摘・免除の理由"]
-                + (["採点役"] if with_judge else []),
+                "Gates",
+                ["Result", "Stage", "Gate", "On fail", "Verdict per try", "Findings or waiver reason"]
+                + (["Judge"] if with_judge else []),
                 gates,
                 set(),
                 wrap=frozenset({5, 6}),
             )
             if gates
-            else "<p>ゲートなし</p>"
+            else "<p>No gates</p>"
         ),
-        "<h2>呼び出し</h2>",
+        "<h2>Calls</h2>",
         _table(
-            "呼び出しの表",
-            call_head + (["時間"] if show_time else []),
+            "Calls",
+            call_head + (["Time"] if show_time else []),
             calls,
             {1, 5, 6, 7, 8, 9},
         ),
-        "<h2>理由別の金額</h2>",
-        _table("理由別の金額の表", ["理由", "金額", "割合"], reasons, {1, 2}),
+        "<h2>Cost by reason</h2>",
+        _table("Cost by reason", ["Reason", "Cost", "Share"], reasons, {1, 2}),
         *([f"<p>{_x(_reused_text(run))}</p>"] if run.reused else []),
         "</main></body></html>",
     ]

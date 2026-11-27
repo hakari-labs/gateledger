@@ -1,8 +1,8 @@
-# supported: 原因の候補は、自分の引用だけで支えられているか
+# supported: is each likely cause backed by its own quotes?
 
-採点する物は、設備の故障の原因の候補の一覧 (causes)。各候補は cause (原因)・next_check (次の確認)・evidence (出典と引用文 quote) を持つ。
+What is judged: a list of likely causes of an equipment fault (causes). Each cause has cause, next_check (the next check) and evidence (source and quote).
 
-- pass: どの候補でも、cause と next_check に書いた事が、その候補の quote だけで言える。
-- fail: quote に無い事 (数値・頁・手順・部品) を 1 つでも言っている候補がある。findings には、その主張を claim に、理由を reason に、1 件ずつ書く。
+- pass: for every cause, what cause and next_check say can be stated from that cause's quotes alone.
+- fail: some cause says something that is not in its quotes (a number, a page, a step, a part). In findings, write each such claim as claim and the reason as reason, one per item.
 
-quote の外の知識 (整備の一般的な常識) で補って、支えありにしない。
+Do not fill gaps with knowledge outside the quotes (general maintenance practice) to call a claim supported.

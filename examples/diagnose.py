@@ -50,7 +50,7 @@ def build(llm: FakeProvider, runs_dir: Path) -> Pipeline:
 
     @pipe.stage("normalize", model="claude-haiku-5-5")
     def normalize(ctx, question: str) -> dict:
-        resp = ctx.llm.complete([{"role": "user", "content": f"英語の検索語と設備名を JSON で: {question}"}])
+        resp = ctx.llm.complete([{"role": "user", "content": f"Search terms and equipment name as JSON: {question}"}])
         return json.loads(resp.text)
 
     @pipe.stage("retrieve")
@@ -61,15 +61,17 @@ def build(llm: FakeProvider, runs_dir: Path) -> Pipeline:
 
     @pipe.stage("answer", model="claude-opus-5-5")
     def answer(ctx, found: dict) -> dict:
-        prompt = f"根拠だけを使い、原因の候補を JSON で: {json.dumps(found['evidence'], ensure_ascii=False)}"
+        prompt = (
+            f"Using only the evidence, list likely causes as JSON: {json.dumps(found['evidence'], ensure_ascii=False)}"
+        )
         if ctx.findings:  # repair の時だけ、落ちたゲートの指摘を渡す
-            prompt += f"\n前の回答への指摘: {json.dumps(ctx.findings, ensure_ascii=False)}"
+            prompt += f"\nFindings on the previous answer: {json.dumps(ctx.findings, ensure_ascii=False)}"
         resp = ctx.llm.complete([{"role": "user", "content": prompt}], max_tokens=4000)
         return {"evidence": found["evidence"], **json.loads(resp.text)}
 
     @pipe.stage("summarize", model="claude-sonnet-5-5")
     def summarize_for_user(ctx, result: dict) -> dict:
-        resp = ctx.llm.complete([{"role": "user", "content": f"現場向けに日本語で要約: {result['causes']}"}])
+        resp = ctx.llm.complete([{"role": "user", "content": f"Summarize for the technician: {result['causes']}"}])
         return {**result, "summary": resp.text}
 
     pipe.gate("retrieve", Gate("evidence_found", check=lambda out, _: bool(out["evidence"]), on_fail="block"))
@@ -78,7 +80,7 @@ def build(llm: FakeProvider, runs_dir: Path) -> Pipeline:
     supported = Judge(HERE / "rubrics" / "supported.md", model="claude-sonnet-5-5", view=lambda out, _: out["causes"])
     pipe.gate("answer", Gate("supported", check=supported, on_fail="block"))
     pipe.gate("summarize", Gate("glossary", check=lambda out, _: True, on_fail="record"))
-    pipe.waive("summarize", "glossary", "用語の辞書がまだ無い (週 2 に作る)")
+    pipe.waive("summarize", "glossary", "glossary not written yet (planned for week 2)")
     return pipe
 
 
@@ -94,7 +96,7 @@ def quotes_in_sources(answer: dict, found: dict) -> list[dict]:
         for ev in cause["evidence"]:
             text = texts.get((ev["source_id"], ev["page"]))
             if text is None or norm(ev["quote"]) not in text:
-                findings.append({"cause": cause["cause"], "quote": ev["quote"], "reason": "出典に無い引用"})
+                findings.append({"cause": cause["cause"], "quote": ev["quote"], "reason": "quote not in the source"})
     return findings
 
 
@@ -102,11 +104,11 @@ def warnings_carried(answer: dict, found: dict) -> list[str]:
     """引いた根拠に WARNING があるのに、回答の warnings に無ければ指摘する。"""
     needed = [c["text"].split(".")[0] for c in found["evidence"] if "WARNING" in c["text"]]
     have = " ".join(w for cause in answer["causes"] for w in cause.get("warnings", []))
-    return [f"警告文が回答に無い: {w}" for w in needed if w not in have]
+    return [f"warning missing from the answer: {w}" for w in needed if w not in have]
 
 
 def demo_replies() -> list[FakeReply]:
-    cause = {"rank": 1, "cause": "燃料フィルターの詰まり", "next_check": "水抜きとエレメントの交換 (12 頁)"}
+    cause = {"rank": 1, "cause": "clogged fuel filter", "next_check": "drain water and replace the element (p. 12)"}
     first = {
         "causes": [
             {**cause, "evidence": [{"source_id": "DEMO-TM-01", "page": 12, "quote": "Fuel filter clogged with water"}]}
@@ -118,7 +120,7 @@ def demo_replies() -> list[FakeReply]:
     unsupported = {
         "verdict": "fail",
         "score": 0.5,
-        "findings": [{"claim": "水抜きとエレメントの交換", "reason": "次の確認が引用に無い"}],
+        "findings": [{"claim": "drain water and replace the element", "reason": "the next check is not in the quote"}],
     }
     judged = FakeReply(json.dumps(unsupported, ensure_ascii=False), Usage(input=1_200, output=150))
     return [
@@ -130,7 +132,7 @@ def demo_replies() -> list[FakeReply]:
         FakeReply(json.dumps(fixed, ensure_ascii=False), Usage(input=2_200, output=1_000, cache_read=5_000)),
         judged,  # 直した回答も、次の確認は引用に無いまま
         FakeReply(
-            "燃料フィルターの詰まりが最も疑わしい。水抜きとエレメントの交換から確かめる。",
+            "A clogged fuel filter is the most likely cause. Start by draining water and replacing the element.",
             Usage(input=1_800, output=400),
             served="claude-sonnet-5",
         ),
@@ -141,13 +143,13 @@ def main(runs_dir: Path = HERE / "runs", out_dir: Path = HERE.parent / "docs") -
     for old in runs_dir.glob("*.jsonl"):  # 毎回まっさらな台帳で回す (前の判定を再利用すると、偽物の応答の順がずれる)
         old.unlink()
     pipe = build(FakeProvider(demo_replies()), runs_dir)
-    result = pipe.run("非常用発電機のディーゼルエンジンがクランクするが掛からない")
+    result = pipe.run("Standby generator diesel engine cranks but will not start")
     run = summarize(pipe.ledger.read(result.run_id))
     sys.stdout.write(render_text(run))
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "report.svg").write_text(render_svg(run), encoding="utf-8")
     (out_dir / "report.html").write_text(render_html(run), encoding="utf-8")
-    print(f"\n記録: {pipe.ledger.path(result.run_id)}\nレポート: {out_dir / 'report.svg'} / {out_dir / 'report.html'}")
+    print(f"\nLedger: {pipe.ledger.path(result.run_id)}\nReport: {out_dir / 'report.svg'} / {out_dir / 'report.html'}")
     return result.run_id
 
 

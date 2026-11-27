@@ -75,7 +75,7 @@ def test_校正していない採点役はblockのゲートでも止めずに記
     [gate] = result.verdicts
     assert gate.verdict == "fail" and gate.on_fail == "block"
     assert gate.judge.calibration is None and not gate.judge.can_block
-    assert gate.judge.advisory_reason.startswith("校正なし")
+    assert gate.judge.advisory_reason.startswith("not calibrated")
     assert gate.findings == [{"claim": "12 頁で交換", "reason": "引用に無い頁"}]
     [call] = records(pipe, CallRecord)
     assert (call.gate, call.reason, call.model_requested) == ("supported", "initial", SONNET)
@@ -99,8 +99,8 @@ def test_同じ見せた物と基準の版の判定は払わずに再利用し�
     assert (gate.verdict, j.reused_from, j.model_served, j.cost_usd) == ("fail", first_id, SONNET, 0.0)
     assert j.saved_usd == pytest.approx(records(first, GateRecord, first_id)[0].judge.cost_usd)
     run = summarize(again.ledger.read(result.run_id))
-    assert "採点役の判定の再利用 1 件" in render_text(run)
-    assert "再利用 (元の実行" in render_html(run)
+    assert "Reused judge verdicts: 1" in render_text(run)
+    assert "reused (from run" in render_html(run)
 
 
 def test_見せた物か基準が変われば採点し直す(tmp_path, prices, rubric):
@@ -150,29 +150,29 @@ def test_人のラベルでκを測り線を満たした採点役だけが止め
     assert gate.judge.can_block and gate.judge.calibration.kappa == pytest.approx(0.9)
     assert gate.judge.calibration.n == 100
     svg = render_svg(summarize(pipe.ledger.read(e.value.result.run_id)))
-    assert "answer / supported で停止" in svg
+    assert "stopped at answer / supported" in svg
 
     capsys.readouterr()
     assert main(["calibrate", str(rubric), str(labels), "--model", SONNET, "--dir", str(tmp_path / "runs")]) == 0
     printed = capsys.readouterr().out
-    assert "件数 100  一致率 95%  κ 0.90 [" in printed and "止める権限 (κ 0.6 以上・100 件以上): あり" in printed
+    assert "n 100  agreement 95%  κ 0.90 [" in printed and "May block (κ ≥ 0.6, ≥ 100 labels): yes" in printed
 
 
 def test_モデルの合議のラベルだけの校正は既定では止める権限を与えない(tmp_path, prices, rubric, capsys):
     cal, labels = label_and_calibrate(tmp_path, prices, rubric, n=100, agree=95, panel=True)
     assert cal.source == "model_panel" and cal.shortfall is None  # 線は満たしている
-    assert cal.block_reason().startswith("モデルの合議のラベルだけで校正した")
+    assert cal.block_reason().startswith("calibrated on model-panel labels only")
 
     pipe = build(tmp_path, prices, [reply(FAIL)], rubric)
     [gate] = pipe.run("新しい回答").verdicts
     assert not gate.judge.can_block and gate.judge.calibration.source == "model_panel"
     run = summarize(pipe.ledger.read(pipe.ledger.latest()))
-    assert run.status == "ok" and "不合格 (合議の校正のみ)" in render_svg(run)
+    assert run.status == "ok" and "fail (panel labels only)" in render_svg(run)
 
     capsys.readouterr()
     assert main(["calibrate", str(rubric), str(labels), "--model", SONNET, "--dir", str(tmp_path / "runs")]) == 0
     printed = capsys.readouterr().out
-    assert "ラベルの出どころ: モデルの合議" in printed and "): なし (モデルの合議のラベルだけで校正した" in printed
+    assert "Label source: model panel" in printed and "): no (calibrated on model-panel labels only" in printed
 
 
 def test_allow_panel_calibrationを明示すると合議の校正でも止める(tmp_path, prices, rubric):
@@ -182,7 +182,7 @@ def test_allow_panel_calibrationを明示すると合議の校正でも止める
         pipe.run("新しい回答")
     [gate] = records(pipe, GateRecord)
     assert gate.judge.can_block
-    assert "モデルの合議のラベル" in render_text(summarize(pipe.ledger.read(e.value.result.run_id)))
+    assert "model-panel labels" in render_text(summarize(pipe.ledger.read(e.value.result.run_id)))
 
 
 def test_人のラベルと合議のラベルが混ざったファイルは校正しない(tmp_path, prices, rubric):
@@ -194,7 +194,9 @@ def test_人のラベルと合議のラベルが混ざったファイルは校�
         Ledger(tmp_path / "runs").calibrate(Rubric.load(rubric).id, SONNET, labels)
 
 
-@pytest.mark.parametrize(("n", "agree", "why"), [(100, 70, "κ 0.40 が 0.6 未満"), (40, 40, "件数 40 が 100 未満")])
+@pytest.mark.parametrize(
+    ("n", "agree", "why"), [(100, 70, "κ 0.40 is below 0.6"), (40, 40, "40 labels, fewer than 100")]
+)
 def test_κか件数が線に届かない採点役は止めない(tmp_path, prices, rubric, n, agree, why):
     cal, _ = label_and_calibrate(tmp_path, prices, rubric, n=n, agree=agree)
     assert cal.shortfall.startswith(why)
@@ -202,7 +204,7 @@ def test_κか件数が線に届かない採点役は止めない(tmp_path, pric
     [gate] = pipe.run("新しい回答").verdicts
     assert not gate.judge.can_block and gate.judge.advisory_reason.startswith(why)
     run = summarize(pipe.ledger.read(pipe.ledger.latest()))
-    assert run.status == "ok" and "不合格 (校正不足)" in render_svg(run)
+    assert run.status == "ok" and "fail (below the bar)" in render_svg(run)
 
 
 def test_校正済みでも応えたモデルが違う判定は止める根拠に使わない(tmp_path, prices, rubric):
@@ -210,7 +212,7 @@ def test_校正済みでも応えたモデルが違う判定は止める根拠�
     pipe = build(tmp_path, prices, [reply(FAIL, served="claude-sonnet-5")], rubric)  # Sonnet 5.5 を頼み 5 が応えた
     [gate] = pipe.run("新しい回答").verdicts
     assert gate.judge.calibration is not None  # 応えたモデルの校正はある
-    assert gate.judge.advisory_reason.startswith("応えたモデルが頼んだモデルと違う")
+    assert gate.judge.advisory_reason.startswith("served model differs from the requested one")
 
 
 def test_blockのゲートは参考の判定しか無ければ校正済みの採点役で採点し直す(tmp_path, prices, rubric):

@@ -127,7 +127,7 @@ One JSONL file per run (`runs/<run_id>.jsonl`), one record per line. Record type
  "findings":[{"claim":"drain water and replace the element","reason":"the next check is not in the quote"}],
  "judge":{"rubric":"supported@bf57b3922ae8","judged_fp":"sha256:7a2b…",
   "model_requested":"claude-sonnet-5-5","model_served":"claude-sonnet-5-5","score":0.5,"cost_usd":0.0039,
-  "reused_from":null,"saved_usd":null,"calibration":null,"advisory_reason":"校正なし (人のラベルとの一致を測っていない)"}}
+  "reused_from":null,"saved_usd":null,"calibration":null,"advisory_reason":"not calibrated (agreement with human labels not measured)"}}
 ```
 
 ## Where the rules come from
@@ -152,7 +152,7 @@ Included: stages, the JSONL ledger, price tables, mechanical gates (`block` / `r
 
 Not yet: `with ledger.stage(...)` for using only the ledger and gates inside an existing orchestrator; separate records before and after a fallback (reason `fallback`; today the total uses the served model's price); a SQLite index (verdict reuse reads the JSONL ledger); the `cost` and `watch` commands; an OpenTelemetry exporter.
 
-Reports, CLI help and error messages are in Japanese for now.
+Reports and CLI output are in English. Exception messages raised by the library (for example, invalid labels or an unknown model) are still in Japanese.
 
 Changes are listed in [CHANGELOG.md](CHANGELOG.md). A Japanese version of this README is in [README.ja.md](README.ja.md).
 

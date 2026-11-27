@@ -57,7 +57,7 @@ class GateBlocked(Exception):
     """block のゲートが落ちて、実行を止めた。`result` に止まるまでの結果が入る。"""
 
     def __init__(self, stage: str, gate: str, findings: list[Finding]) -> None:
-        super().__init__(f"ゲート {gate!r} (ステージ {stage!r}) で止めました: {findings}")
+        super().__init__(f"stopped at gate {gate!r} (stage {stage!r}): {findings}")
         self.stage = stage
         self.gate = gate
         self.findings = findings
