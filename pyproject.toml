@@ -4,13 +4,34 @@ build-backend = "hatchling.build"
 
 [project]
 name = "gateledger"
-version = "0.0.1"
-description = "多段の LLM パイプラインに、合否と料金の受領記録を残す。サーバー不要。"
+version = "0.1.0"
+description = "Pass/fail and cost receipts for multi-stage LLM pipelines. Gates, judge calibration, no server."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
+authors = [{ name = "hakari-labs" }]
+keywords = ["llm", "evaluation", "llm-as-a-judge", "cost-tracking", "pipeline", "guardrails"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development :: Quality Assurance",
+    "Typing :: Typed",
+]
 dependencies = ["pydantic>=2.7"]
+
+# TODO(main): <owner> を GitHub の持ち主に置き換える (README.md の画像の URL も同じ)
+[project.urls]
+Homepage = "https://github.com/<owner>/gateledger"
+Repository = "https://github.com/<owner>/gateledger"
+Issues = "https://github.com/<owner>/gateledger/issues"
+Changelog = "https://github.com/<owner>/gateledger/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 anthropic = ["anthropic>=1.0"]  # 振り替え (beta の fallbacks 引数) は 1.0.0 から入っている
@@ -21,6 +42,10 @@ gateledger = "gateledger.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/gateledger"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/gateledger", "tests", "examples/diagnose.py", "examples/rubrics", "README.md", "README.ja.md",
+           "CHANGELOG.md", "LICENSE", "pyproject.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

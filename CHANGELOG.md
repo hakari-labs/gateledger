@@ -1,0 +1,24 @@
+# Changelog
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/). Before 1.0, minor versions may change the record format.
+
+## [0.1.0] - unreleased
+
+First public release.
+
+### Added
+
+- `Pipeline` with named stages. Every LLM call is recorded with the requested and the served model, token usage, cost, latency and a reason (`initial` / `repair` / `rejudge`).
+- `Ledger`: append-only JSONL, one file per run (`run_start`, `call`, `stage`, `gate`, `run_end`).
+- `PriceTable` with a bundled table (`2026-11`, Anthropic first-party prices). Models missing from the table raise `UnknownModelError` instead of being booked at $0.
+- `Gate` with a required failure mode: `block`, `repair` (one retry with the findings) or `record`. `Pipeline.waive(stage, gate, reason)` is the only way past a gate and is always recorded. Mechanical gates run before judge gates.
+- `Judge`: rubric files versioned by content hash, structured verdicts, and verdict reuse keyed by the fingerprint of what the judge was shown plus the rubric version.
+- Calibration (`gateledger calibrate`): agreement, Cohen's κ with a bootstrap interval and a confusion matrix per (rubric version, served model). A judge may block only with κ ≥ 0.6 on at least 100 labels, and only when the served model is the requested one.
+- `gateledger report`: terminal table, SVG for a README and an HTML page.
+- Providers: `FakeProvider` for tests and examples, `AnthropicProvider` (`pip install "gateledger[anthropic]"`).
+
+### Known limitations
+
+- Reports, CLI help and error messages are in Japanese.
+- Fallback calls are not yet recorded separately from the original call; the total uses the served model's price.
+- Verdict reuse reads the JSONL ledger directly (no SQLite index yet).

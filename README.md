@@ -1,136 +1,168 @@
 # gateledger
 
-多段の LLM パイプラインに、合否と料金の受領記録を残す。サーバー不要。
-頼んだモデルと応えたモデルを両方記録し、人との一致を測っていない採点役には止める権限を与えない。
+Pass/fail and cost receipts for multi-stage LLM pipelines. No server, just JSONL files.
+It records both the model you asked for and the model that answered, and a judge model that has not been checked against human labels never gets to stop the pipeline.
 
-![1 回の実行のレポート。上に合否・合計金額・やり直しの割合、その下に費用の内訳の棒、ステージごとの金額とゲートの合否の表](docs/report.svg)
+![Report for one run: pass/fail, total cost and the share spent on retries at the top, then a cost breakdown bar, then cost and gate results per stage](https://raw.githubusercontent.com/<owner>/gateledger/main/docs/report.svg)
 
-実例 (設備保全エージェント・テスト 210 問) での実測は、評価が済んだら (週 4) ここに載せる。
-いまの画像は `examples/diagnose.py` を偽物の LLM で回した物で、数字は実測ではない。
+The image above comes from `examples/diagnose.py` run against a fake LLM, so its numbers are illustrative.
+Measured results on the example app (an equipment-maintenance QA agent, 202 held-out questions) will be added here after the one-shot test-set evaluation.
+
+<!-- TODO(main): テスト用の評価が済んだら、下の表のコメントを外して数字を入れる (maint-agent/eval/test_report.md から写す)
+Measured on the example app ([maint-agent](https://github.com/<owner>/maint-agent), 202 held-out questions, 95% CI):
+
+| Fabricated quotes (before the check) | Unsupported claims | Wrong answers to unanswerable questions | Cost per question | Share of cost spent on retries |
+|---|---|---|---|---|
+| ◯% (◯% recovered by one repair) | ◯% (±◯) | ◯% (±◯) | $◯ | ◯% |
+
+Judge vs. human agreement: κ = ◯ (150 labels). [Evaluation report](…) · [Article](…)
+-->
 
 ```bash
-pip install -e .                 # PyPI への公開は v0.1.0 (週 4)
-python examples/diagnose.py      # 最小のパイプラインを回し、docs/report.svg を出す
-gateledger report --dir examples/runs --svg docs/report.svg --html docs/report.html
-uv sync --extra dev && uv run pytest   # 開発の検査 (CI は ruff・mypy --strict・pytest を uv.lock の版で回す)
+pip install gateledger
 ```
 
-## 最小の例
+## Minimal example
 
-鍵なしで動く完全な例は `examples/diagnose.py` (偽物の LLM で回す)。下は形だけを示す断片。
+Runs as is: the replies come from a fake LLM, so no API key is needed. Pass `AnthropicProvider()` as `llm` for real calls.
 
 ```python
-from gateledger import Gate, Judge, Ledger, Pipeline, PriceTable, AnthropicProvider
+import json
 
-pipe = Pipeline("diagnose", ledger=Ledger("runs/"), prices=PriceTable.bundled("2026-11"), llm=AnthropicProvider())
+from gateledger import FakeProvider, FakeReply, Gate, Ledger, Pipeline, PriceTable, Usage
+from gateledger.report import render_text, summarize
+
+SOURCE = "Probable cause: fuel filter clogged. Drain water and replace the element."
+replies = [  # the 1st answer misquotes the source, the 2nd one fixes it
+    FakeReply('{"cause": "clogged fuel filter", "quote": "filter full of water"}', Usage(input=900, output=60)),
+    FakeReply('{"cause": "clogged fuel filter", "quote": "fuel filter clogged"}', Usage(input=1_000, output=60)),
+]
+llm = FakeProvider(replies)
+pipe = Pipeline("diagnose", ledger=Ledger("runs"), prices=PriceTable.bundled("2026-11"), llm=llm)
 
 
-@pipe.stage("answer", model="claude-opus-5-5")  # 料金表に無いモデルはここでエラー
-def answer(ctx, evidence):
-    prompt = build_prompt(evidence, ctx.findings)  # repair の時は落ちたゲートの指摘が入る
-    return parse(ctx.llm.complete([{"role": "user", "content": prompt}]).text)
+@pipe.stage("answer", model="claude-opus-5-5")  # a model missing from the price table fails here, not at run time
+def answer(ctx, question):
+    fix = f"\nFix: {ctx.findings}" if ctx.findings else ""  # findings of the failed gate, on the repair attempt
+    return json.loads(ctx.llm.complete([{"role": "user", "content": question + fix}]).text)
 
 
-pipe.gate("answer", Gate("quotes_exist", check=quotes_in_sources, on_fail="repair"))  # 機械的な点検 (無料)
-supported = Judge("rubrics/supported.md", model="claude-sonnet-5-5", view=lambda out, _: out["causes"])
-pipe.gate("answer", Gate("supported", check=supported, on_fail="block"))  # 採点役 (校正するまでは記録だけ)
+def quote_in_source(out, _input):  # mechanical check: an empty list means pass
+    return [] if out["quote"] in SOURCE else [f"quote not in source: {out['quote']}"]
 
-result = pipe.run(evidence)  # result.output / result.verdicts / result.cost
+
+pipe.gate("answer", Gate("quote_exists", check=quote_in_source, on_fail="repair"))
+result = pipe.run("Engine cranks but will not start. Why?")
+print(result.output, f"${result.cost:.4f}")
+print(render_text(summarize(pipe.ledger.read(result.run_id))))  # stage, gate and cost table
 ```
 
-## 決まり
+The run is written to `runs/<run_id>.jsonl`: two calls (`initial`, then `repair`), the failed and the passed gate, and the cost of each.
+`gateledger report --dir runs --svg report.svg --html report.html` renders the latest run as above.
+A longer example with a judge, a waived gate and a model mismatch is in [`examples/diagnose.py`](examples/diagnose.py).
 
-| 決まり | 中身 |
+## Rules
+
+| Rule | What it means |
 |---|---|
-| ゲートを飛ばす引数は無い | 通さずに進める時は `pipe.waive(ステージ, ゲート, 理由)` を書く。実行のたびに `waived` と理由が記録に残る |
-| 落ちた時の扱いは省略できない | `block` (止める)・`repair` (指摘を渡して 1 回だけ直させ、残れば記録して進む)・`record` (記録だけ) |
-| 料金表に無いモデルはエラー | ステージを足す時点で確かめる。応えたモデルが表に無い時は、金額を空にした記録を残してからエラーにする (0 円とは書かない) |
-| 呼び出しごとに理由 | `initial` / `repair` / `rejudge` / `fallback`。理由別の金額が集計だけで出る |
-| 頼んだモデルと応えたモデルの両方 | 金額は応えたモデルの単価で出す。食い違いはレポートに出る |
-| 指紋 | ステージの入力と出力は、正規化した JSON の SHA-256 で記録する |
-| 機械的な点検が先 | 同じステージのゲートは、足した順にかかわらず機械的な点検を先に、採点役を後に掛ける。安い点検で止まった物に採点の料金を払わない |
-| 判定の再利用 | 鍵は「採点役に見せた物 (`view`) の指紋 + 基準の版」。`view` が None を返したら見せる物が無いとして採点しない (払わず合格)。モデルは鍵に入れず記録だけにするので、採点役を替えても前の判定を払わずに使う。再利用した判定は元の実行の id と、払わずに済んだ金額を持つ |
-| 基準の版 | 基準のファイルの中身の SHA-256 から作る (`supported@bf57b3922ae8`)。中身を直せば版が変わり、前の判定も校正も使われない。版の付け忘れが起きない |
-| 止める権限は校正済みの採点役だけ | 下の「採点役に止める権限を与える線」 |
+| No argument skips a gate | To go past a gate, call `pipe.waive(stage, gate, reason)`. Every run then records `waived` with the reason |
+| The failure mode is required | `block` (stop), `repair` (pass the findings back and retry once; anything left is recorded and the run goes on) or `record` (record only) |
+| Unknown models are an error | A stage's model is checked against the price table when the stage is added. If the model that answered is not in the table, the call is recorded with an empty cost and then raises. It is never booked as $0 |
+| Every call has a reason | `initial` / `repair` / `rejudge` / `fallback`, so cost per reason is a plain aggregation |
+| Requested and served model | Cost uses the served model's price. A mismatch shows up in the report |
+| Fingerprints | Stage input and output are stored as the SHA-256 of normalized JSON |
+| Mechanical checks first | Within a stage, mechanical gates run before judge gates regardless of the order they were added, so nothing a free check already rejected is sent to a paid judge |
+| Verdict reuse | The key is the fingerprint of what the judge was shown (`view`) plus the rubric version. The model is recorded but not part of the key, so switching judges reuses earlier verdicts at no cost. A reused verdict keeps the original run id and the amount it saved. If `view` returns `None`, nothing is judged (no cost, treated as pass) |
+| Rubric versions | The version comes from the SHA-256 of the rubric file (`supported@bf57b3922ae8`). Editing the file changes the version, and earlier verdicts and calibrations stop applying. The version cannot be forgotten |
 
-## 採点役に止める権限を与える線
+## When a judge may stop the pipeline
 
-`on_fail="block"` のゲートでも、採点役の判定で止めるのは、次の 3 つを全部満たす時だけ。満たさない判定は「参考」として記録し (`advisory_reason` に理由)、止めずに進む。レポートでは「不合格 (未校正)」のように止めなかった理由つきで出る (ほかに「校正不足」「別モデル」)。
+Even on an `on_fail="block"` gate, a judge verdict stops the run only when all three conditions hold. Otherwise the verdict is recorded as advisory (with `advisory_reason`) and the run continues; the report shows why it did not stop (uncalibrated, below the bar, or a different model answered).
 
-| 条件 | 線 | 理由 |
+| Condition | Threshold | Why |
 |---|---|---|
-| 人のラベルとの一致 | Cohen の κ が 0.6 以上 | Landis & Koch の区分で「かなりの一致 (0.61〜0.80)」の下の端。偶然の一致を除いて、人と 6 割以上そろう採点役でなければ、止めた理由を人に説明できない |
-| ラベルの件数 | 100 件以上 | 一致率 0.85・偶然の一致 0.5 の時、κ の 95% 区間は 100 件で約 ±0.14、50 件では約 ±0.2 で、0.6 と 0.4 (中程度) の区別が付かない |
-| 応えたモデル | 頼んだモデルと同じ | 校正して止める役を任せたのは頼んだ採点役。上限や障害で別のモデルが応えた判定に、その権限は移さない (応えたモデルに校正があっても同じ) |
+| Agreement with human labels | Cohen's κ ≥ 0.6 | The lower end of "substantial agreement" (0.61–0.80, Landis & Koch). Below that, the reason for stopping cannot be explained to a person |
+| Number of labels | ≥ 100 | At 85% raw agreement and 50% chance agreement, the 95% interval of κ is about ±0.14 with 100 labels and about ±0.2 with 50, too wide to tell 0.6 from 0.4 |
+| Served model | Same as requested | The calibrated judge is the one that was asked. A verdict from a model that stood in after a rate limit or outage does not inherit that authority, even if the stand-in has its own calibration |
 
-- κ と件数は「基準の版 × 応えたモデル」の組ごとに測り、判定の記録に、その時点の κ と件数を残す。
-- 線は引数で下げられない (ゲートを飛ばす引数を作らないのと同じ理由)。値は `gateledger.MIN_KAPPA` と `MIN_LABELS`。
-- block のゲートで、前の判定が参考扱いしか無く、頼む採点役が校正済みなら、払って採点し直す (理由 `rejudge`)。頼む採点役も未校正なら、採点し直しても参考のままなので、前の判定を使う。
-- 限界: ラベルを付けるのが 1 人なら、測れるのは「その人との一致」。κ の区間 (ラベルの単位で引き直すブートストラップ) も出すので、件数と一緒に見る。
+- κ and the label count are tracked per (rubric version, served model), and each verdict records the values in force at the time.
+- The thresholds cannot be lowered by an argument. They are `gateledger.MIN_KAPPA` and `MIN_LABELS`.
+- On a block gate, if the only earlier verdict is advisory and the requested judge is calibrated, the item is judged again (reason `rejudge`).
+- Limitation: with a single labeller, κ measures agreement with that one person. The bootstrap interval of κ is reported alongside the count.
 
-校正は、人が付けたラベルの JSONL を台帳の判定と突き合わせて測る。1 行に `{"judged_fp": "sha256:…", "human": "pass"}` (`human` は人の判定で `pass` か `fail`)。台帳に判定の無いラベルが 1 件でもあれば止める。
+Calibration matches a JSONL of human labels against the verdicts in the ledger, one line per label: `{"judged_fp": "sha256:…", "human": "pass"}`. It stops if any label has no matching verdict.
 
 ```bash
 gateledger calibrate rubrics/supported.md labels.jsonl --model claude-sonnet-5-5 --dir runs
-# 件数・一致率・κ と 95% 区間・混同行列・止める権限の有無を出し、runs/calibration/calibrations.jsonl に追記する
+# prints n, raw agreement, κ with its 95% interval, the confusion matrix and whether the judge may block;
+# appends the result to runs/calibration/calibrations.jsonl
 ```
 
-## 作らない物
+## What it does not do
 
-既にある道具で足りる所は作らず、そちらに乗る。
+Where a good tool already exists, gateledger leaves the job to it.
 
-| やりたい事 | 乗る先 | 理由 |
+| Need | Use | Why |
 |---|---|---|
-| トレースを画面で見る・ダッシュボード | Langfuse・Phoenix など (OpenTelemetry で渡す) | 画面は既に良い物がある |
-| プロンプトの版の管理 | git | ファイルで足りる |
-| プロンプトやモデルの総当たりの比べ・レッドチーム | promptfoo | 設定ファイルで回す型は既に完成している |
-| RAG の指標の定義 | Ragas の定義を借りる | 指標の名前と定義は業界で通じる物を使う |
-| pytest 形式の出力のテスト | DeepEval | CI の中のテストは既にある |
-| 1 回の呼び出しの出力の型の検証と聞き直し | 構造化出力・Pydantic | SDK が持っている |
+| Trace UI, dashboards | Langfuse, Phoenix (via OpenTelemetry, planned) | Good UIs already exist |
+| Prompt versioning | git | Files are enough |
+| Prompt and model sweeps, red teaming | promptfoo | Config-driven sweeps are a solved problem |
+| RAG metric definitions | Ragas | Use names and definitions people already know |
+| Output tests in pytest | DeepEval | CI tests already exist |
+| Validating one call's output and re-asking | Structured outputs, Pydantic | The SDK does this |
 
-オーケストレーター (並列・途中からの再開・スケジュール) も作らない。`Pipeline` はステージを順に呼ぶだけで、既にあるオーケストレーターの中で呼ばれる側に留まる。
+It is not an orchestrator either (no parallelism, resume or scheduling). `Pipeline` calls its stages in order and is meant to be called from inside whatever orchestrator you already use.
 
-## 記録の形
+## Record format
 
-正本は実行ごとに 1 つの JSONL (`runs/<run_id>.jsonl`)。1 行 1 件で、種類は `run_start` / `call` / `stage` / `gate` / `run_end`。採点役の呼び出しは `call` に `gate` が付き、採点役のゲートの `gate` は `judge` に判定を持つ。
+One JSONL file per run (`runs/<run_id>.jsonl`), one record per line. Record types are `run_start`, `call`, `stage`, `gate` and `run_end`. A judge call is a `call` with `gate` set, and a judge gate's `gate` record carries the verdict under `judge`.
 
 ```json
 {"type":"call","run_id":"20261127T091403512Z-7f3a","stage":"answer","attempt":2,"reason":"repair",
  "model_requested":"claude-opus-5-5","model_served":"claude-opus-5-5",
  "usage":{"input":2200,"output":1000,"cache_read":5000,"cache_write":0},"cost_usd":0.0298,"latency_ms":8120}
-{"type":"gate","run_id":"20261127T091403512Z-7f3a","stage":"answer","gate":"quotes_exist","on_fail":"repair",
- "attempt":1,"artifact_fp":"sha256:9c1e…","verdict":"fail",
- "findings":[{"cause":"燃料フィルターの詰まり","quote":"Fuel filter clogged with water","reason":"出典に無い引用"}]}
 {"type":"gate","run_id":"20261127T091403512Z-7f3a","stage":"answer","gate":"supported","on_fail":"block",
  "attempt":2,"artifact_fp":"sha256:41d0…","verdict":"fail",
- "findings":[{"claim":"水抜きとエレメントの交換","reason":"次の確認が引用に無い"}],
+ "findings":[{"claim":"drain water and replace the element","reason":"the next check is not in the quote"}],
  "judge":{"rubric":"supported@bf57b3922ae8","judged_fp":"sha256:7a2b…",
   "model_requested":"claude-sonnet-5-5","model_served":"claude-sonnet-5-5","score":0.5,"cost_usd":0.0039,
   "reused_from":null,"saved_usd":null,"calibration":null,"advisory_reason":"校正なし (人のラベルとの一致を測っていない)"}}
 ```
 
-## なぜこの形なのか (実運用で起きた事)
+## Where the rules come from
 
-作者は、LLM を多段につないで長い制作物を毎日自動で作る仕組みを、約半年動かしている。決まりはそこで実際に起きた事から来ている。
+The author has run a multi-stage LLM system that produces long-form content every day for about six months. Each rule answers something that went wrong there.
 
-| 実運用で起きた事 | そこから決めた事 |
+| What happened | What gateledger does |
 |---|---|
-| 点検を各パイプラインの起動スクリプトへ手で書き足していたら、写した先にしか付いて行かず、同じ日に 3 本のうち 1 本で抜けた | 点検は 1 つの入口に集める。呼び忘れられない形にする |
-| 「任意で飛ばせる点検」は、いつか必ず飛ばされたままになった | 飛ばす引数は作らない。通さずに進める時は、点検 1 つずつ明示し、記録に必ず出す |
-| 後戻りできない高い段 (数時間かかる処理) の後で、入力だけで分かる欠陥に気付いた | 「その点検に何が要るか」で置き場を決める。入力だけで分かる点検は、高い段の前に全部置く |
-| 料金表に無いモデルが 0 円で記録され、費用が見えなくなった | 料金表に無いモデルはエラーにする |
-| 採点役の提供元が上限に達し、採点がどのパイプラインでも落ちた | 採点役は順番を決めておき、「使えない」時だけ次へ落とす。中身の失敗 (JSON の崩れなど) では替えない |
-| 既定のモデル名が別の提供元の口に渡って落ちた | 提供元はモデル名から決める。頼んだモデルが実際に受け付けられたかを、応答の側で確かめて記録する |
-| 採点役が替わるたびに全件を採点し直すと、料金が跳ねた | 判定の鮮度は「中身と基準の版」で決め、モデルは記録だけにする |
-| 流し直しのたびに同じ依頼文が送られていたが、なぜ送ったかが残っておらず、無駄が見つけられなかった | すべての呼び出しに理由 (初回・差し戻し・キャッシュの外れとその原因) を付ける |
-| 段ごとに使うモデルを決める表と、費用を抑える設定への切り替えを運用している。替えた時に質が保たれたかは、別の記録を突き合わせて見ていた | ステージごとのモデルは設定で替えられるようにし、質と金額を同じ記録から同じ表に出す |
+| Checks were pasted into each pipeline's launch script; a copy missed one, and on the same day one of three pipelines ran without it | Checks live behind a single entry point, so they cannot be forgotten |
+| "Optional" checks were eventually left switched off | No skip argument. Waivers are explicit, per gate, and always recorded |
+| A defect visible from the input alone was found after an expensive, irreversible stage that took hours | A check goes where its inputs are available; input-only checks run before the expensive stage |
+| A model missing from the price table was booked at $0, hiding its cost | Unknown models raise |
+| The judge's provider hit its rate limit and judging failed in every pipeline | Judges have a fixed fallback order used only when a model is unavailable, never on bad content such as broken JSON |
+| A default model name was routed to the wrong provider and failed | The provider is chosen from the model name, and the served model is checked on the response and recorded |
+| Re-judging everything whenever the judge changed made costs jump | Freshness depends on content and rubric version; the model is only recorded |
+| The same prompts were re-sent on every rerun, but nothing said why, so the waste was invisible | Every call carries a reason |
+| Per-stage model choices and cost-saving switches were compared by joining separate logs | Models are configured per stage, and quality and cost come out of the same ledger |
 
-## いまの範囲 (v0.0.1・週 3)
+## Status (v0.1.0)
 
-入っている物: Stage・Ledger (JSONL)・料金表・機械的なゲート (`block` / `repair` / `record` / `waive`)・採点役 (`Judge`) と判定の再利用・校正 (`gateledger calibrate`)・`gateledger report` (端末の表・SVG・HTML)・LLM の受け口 (偽物と Anthropic の SDK)。
+Included: stages, the JSONL ledger, price tables, mechanical gates (`block` / `repair` / `record` / `waive`), judges (`Judge`) with verdict reuse, calibration (`gateledger calibrate`), `gateledger report` (terminal table, SVG, HTML), and LLM adapters (fake and the Anthropic SDK, `pip install "gateledger[anthropic]"`).
 
-まだ入っていない物: 既にあるオーケストレーターの中で記録とゲートだけを使う `with ledger.stage(...)`・振り替えの前後を分けた記録 (理由 `fallback`。いまは応えたモデルの単価で合計を計算する近似)・SQLite の索引 (判定の再利用は、いまは台帳の JSONL を読んで引く)・`cost` と `watch` のコマンド・OpenTelemetry への出口。
+Not yet: `with ledger.stage(...)` for using only the ledger and gates inside an existing orchestrator; separate records before and after a fallback (reason `fallback`; today the total uses the served model's price); a SQLite index (verdict reuse reads the JSONL ledger); the `cost` and `watch` commands; an OpenTelemetry exporter.
 
-## ライセンス
+Reports, CLI help and error messages are in Japanese for now.
+
+Changes are listed in [CHANGELOG.md](CHANGELOG.md). A Japanese version of this README is in [README.ja.md](README.ja.md).
+
+## Development
+
+```bash
+uv sync --extra dev
+uv run pytest && uv run ruff check && uv run mypy   # CI runs the same with the versions in uv.lock
+python examples/diagnose.py                        # regenerates docs/report.svg and docs/report.html
+```
+
+## License
 
 MIT

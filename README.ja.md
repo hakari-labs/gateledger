@@ -1,0 +1,140 @@
+# gateledger
+
+[English](README.md) | 日本語
+
+多段の LLM パイプラインに、合否と料金の受領記録を残す。サーバー不要。
+頼んだモデルと応えたモデルを両方記録し、人との一致を測っていない採点役には止める権限を与えない。
+
+![1 回の実行のレポート。上に合否・合計金額・やり直しの割合、その下に費用の内訳の棒、ステージごとの金額とゲートの合否の表](https://raw.githubusercontent.com/<owner>/gateledger/main/docs/report.svg)
+
+実例 (設備保全エージェント・テスト用 202 問) での実測は、テスト用の評価を 1 回だけ回した後にここへ載せる。
+いまの画像は `examples/diagnose.py` を偽物の LLM で回した物で、数字は実測ではない。
+
+```bash
+pip install gateledger
+python examples/diagnose.py      # 最小のパイプラインを回し、docs/report.svg を出す (リポジトリを取り出した場所で)
+gateledger report --dir examples/runs --svg docs/report.svg --html docs/report.html
+uv sync --extra dev && uv run pytest   # 開発の検査 (CI は ruff・mypy --strict・pytest を uv.lock の版で回す)
+```
+
+## 最小の例
+
+鍵なしでそのまま動く例は英語の [README.md](README.md#minimal-example) にある。長い例は `examples/diagnose.py` (偽物の LLM で回す)。下は本物の LLM で組む時の形だけを示す断片。
+
+```python
+from gateledger import Gate, Judge, Ledger, Pipeline, PriceTable, AnthropicProvider
+
+pipe = Pipeline("diagnose", ledger=Ledger("runs/"), prices=PriceTable.bundled("2026-11"), llm=AnthropicProvider())
+
+
+@pipe.stage("answer", model="claude-opus-5-5")  # 料金表に無いモデルはここでエラー
+def answer(ctx, evidence):
+    prompt = build_prompt(evidence, ctx.findings)  # repair の時は落ちたゲートの指摘が入る
+    return parse(ctx.llm.complete([{"role": "user", "content": prompt}]).text)
+
+
+pipe.gate("answer", Gate("quotes_exist", check=quotes_in_sources, on_fail="repair"))  # 機械的な点検 (無料)
+supported = Judge("rubrics/supported.md", model="claude-sonnet-5-5", view=lambda out, _: out["causes"])
+pipe.gate("answer", Gate("supported", check=supported, on_fail="block"))  # 採点役 (校正するまでは記録だけ)
+
+result = pipe.run(evidence)  # result.output / result.verdicts / result.cost
+```
+
+## 決まり
+
+| 決まり | 中身 |
+|---|---|
+| ゲートを飛ばす引数は無い | 通さずに進める時は `pipe.waive(ステージ, ゲート, 理由)` を書く。実行のたびに `waived` と理由が記録に残る |
+| 落ちた時の扱いは省略できない | `block` (止める)・`repair` (指摘を渡して 1 回だけ直させ、残れば記録して進む)・`record` (記録だけ) |
+| 料金表に無いモデルはエラー | ステージを足す時点で確かめる。応えたモデルが表に無い時は、金額を空にした記録を残してからエラーにする (0 円とは書かない) |
+| 呼び出しごとに理由 | `initial` / `repair` / `rejudge` / `fallback`。理由別の金額が集計だけで出る |
+| 頼んだモデルと応えたモデルの両方 | 金額は応えたモデルの単価で出す。食い違いはレポートに出る |
+| 指紋 | ステージの入力と出力は、正規化した JSON の SHA-256 で記録する |
+| 機械的な点検が先 | 同じステージのゲートは、足した順にかかわらず機械的な点検を先に、採点役を後に掛ける。安い点検で止まった物に採点の料金を払わない |
+| 判定の再利用 | 鍵は「採点役に見せた物 (`view`) の指紋 + 基準の版」。`view` が None を返したら見せる物が無いとして採点しない (払わず合格)。モデルは鍵に入れず記録だけにするので、採点役を替えても前の判定を払わずに使う。再利用した判定は元の実行の id と、払わずに済んだ金額を持つ |
+| 基準の版 | 基準のファイルの中身の SHA-256 から作る (`supported@bf57b3922ae8`)。中身を直せば版が変わり、前の判定も校正も使われない。版の付け忘れが起きない |
+| 止める権限は校正済みの採点役だけ | 下の「採点役に止める権限を与える線」 |
+
+## 採点役に止める権限を与える線
+
+`on_fail="block"` のゲートでも、採点役の判定で止めるのは、次の 3 つを全部満たす時だけ。満たさない判定は「参考」として記録し (`advisory_reason` に理由)、止めずに進む。レポートでは「不合格 (未校正)」のように止めなかった理由つきで出る (ほかに「校正不足」「別モデル」)。
+
+| 条件 | 線 | 理由 |
+|---|---|---|
+| 人のラベルとの一致 | Cohen の κ が 0.6 以上 | Landis & Koch の区分で「かなりの一致 (0.61〜0.80)」の下の端。偶然の一致を除いて、人と 6 割以上そろう採点役でなければ、止めた理由を人に説明できない |
+| ラベルの件数 | 100 件以上 | 一致率 0.85・偶然の一致 0.5 の時、κ の 95% 区間は 100 件で約 ±0.14、50 件では約 ±0.2 で、0.6 と 0.4 (中程度) の区別が付かない |
+| 応えたモデル | 頼んだモデルと同じ | 校正して止める役を任せたのは頼んだ採点役。上限や障害で別のモデルが応えた判定に、その権限は移さない (応えたモデルに校正があっても同じ) |
+
+- κ と件数は「基準の版 × 応えたモデル」の組ごとに測り、判定の記録に、その時点の κ と件数を残す。
+- 線は引数で下げられない (ゲートを飛ばす引数を作らないのと同じ理由)。値は `gateledger.MIN_KAPPA` と `MIN_LABELS`。
+- block のゲートで、前の判定が参考扱いしか無く、頼む採点役が校正済みなら、払って採点し直す (理由 `rejudge`)。頼む採点役も未校正なら、採点し直しても参考のままなので、前の判定を使う。
+- 限界: ラベルを付けるのが 1 人なら、測れるのは「その人との一致」。κ の区間 (ラベルの単位で引き直すブートストラップ) も出すので、件数と一緒に見る。
+
+校正は、人が付けたラベルの JSONL を台帳の判定と突き合わせて測る。1 行に `{"judged_fp": "sha256:…", "human": "pass"}` (`human` は人の判定で `pass` か `fail`)。台帳に判定の無いラベルが 1 件でもあれば止める。
+
+```bash
+gateledger calibrate rubrics/supported.md labels.jsonl --model claude-sonnet-5-5 --dir runs
+# 件数・一致率・κ と 95% 区間・混同行列・止める権限の有無を出し、runs/calibration/calibrations.jsonl に追記する
+```
+
+## 作らない物
+
+既にある道具で足りる所は作らず、そちらに乗る。
+
+| やりたい事 | 乗る先 | 理由 |
+|---|---|---|
+| トレースを画面で見る・ダッシュボード | Langfuse・Phoenix など (OpenTelemetry で渡す) | 画面は既に良い物がある |
+| プロンプトの版の管理 | git | ファイルで足りる |
+| プロンプトやモデルの総当たりの比べ・レッドチーム | promptfoo | 設定ファイルで回す型は既に完成している |
+| RAG の指標の定義 | Ragas の定義を借りる | 指標の名前と定義は業界で通じる物を使う |
+| pytest 形式の出力のテスト | DeepEval | CI の中のテストは既にある |
+| 1 回の呼び出しの出力の型の検証と聞き直し | 構造化出力・Pydantic | SDK が持っている |
+
+オーケストレーター (並列・途中からの再開・スケジュール) も作らない。`Pipeline` はステージを順に呼ぶだけで、既にあるオーケストレーターの中で呼ばれる側に留まる。
+
+## 記録の形
+
+正本は実行ごとに 1 つの JSONL (`runs/<run_id>.jsonl`)。1 行 1 件で、種類は `run_start` / `call` / `stage` / `gate` / `run_end`。採点役の呼び出しは `call` に `gate` が付き、採点役のゲートの `gate` は `judge` に判定を持つ。
+
+```json
+{"type":"call","run_id":"20261127T091403512Z-7f3a","stage":"answer","attempt":2,"reason":"repair",
+ "model_requested":"claude-opus-5-5","model_served":"claude-opus-5-5",
+ "usage":{"input":2200,"output":1000,"cache_read":5000,"cache_write":0},"cost_usd":0.0298,"latency_ms":8120}
+{"type":"gate","run_id":"20261127T091403512Z-7f3a","stage":"answer","gate":"quotes_exist","on_fail":"repair",
+ "attempt":1,"artifact_fp":"sha256:9c1e…","verdict":"fail",
+ "findings":[{"cause":"燃料フィルターの詰まり","quote":"Fuel filter clogged with water","reason":"出典に無い引用"}]}
+{"type":"gate","run_id":"20261127T091403512Z-7f3a","stage":"answer","gate":"supported","on_fail":"block",
+ "attempt":2,"artifact_fp":"sha256:41d0…","verdict":"fail",
+ "findings":[{"claim":"水抜きとエレメントの交換","reason":"次の確認が引用に無い"}],
+ "judge":{"rubric":"supported@bf57b3922ae8","judged_fp":"sha256:7a2b…",
+  "model_requested":"claude-sonnet-5-5","model_served":"claude-sonnet-5-5","score":0.5,"cost_usd":0.0039,
+  "reused_from":null,"saved_usd":null,"calibration":null,"advisory_reason":"校正なし (人のラベルとの一致を測っていない)"}}
+```
+
+## なぜこの形なのか (実運用で起きた事)
+
+作者は、LLM を多段につないで長い制作物を毎日自動で作る仕組みを、約半年動かしている。決まりはそこで実際に起きた事から来ている。
+
+| 実運用で起きた事 | そこから決めた事 |
+|---|---|
+| 点検を各パイプラインの起動スクリプトへ手で書き足していたら、写した先にしか付いて行かず、同じ日に 3 本のうち 1 本で抜けた | 点検は 1 つの入口に集める。呼び忘れられない形にする |
+| 「任意で飛ばせる点検」は、いつか必ず飛ばされたままになった | 飛ばす引数は作らない。通さずに進める時は、点検 1 つずつ明示し、記録に必ず出す |
+| 後戻りできない高い段 (数時間かかる処理) の後で、入力だけで分かる欠陥に気付いた | 「その点検に何が要るか」で置き場を決める。入力だけで分かる点検は、高い段の前に全部置く |
+| 料金表に無いモデルが 0 円で記録され、費用が見えなくなった | 料金表に無いモデルはエラーにする |
+| 採点役の提供元が上限に達し、採点がどのパイプラインでも落ちた | 採点役は順番を決めておき、「使えない」時だけ次へ落とす。中身の失敗 (JSON の崩れなど) では替えない |
+| 既定のモデル名が別の提供元の口に渡って落ちた | 提供元はモデル名から決める。頼んだモデルが実際に受け付けられたかを、応答の側で確かめて記録する |
+| 採点役が替わるたびに全件を採点し直すと、料金が跳ねた | 判定の鮮度は「中身と基準の版」で決め、モデルは記録だけにする |
+| 流し直しのたびに同じ依頼文が送られていたが、なぜ送ったかが残っておらず、無駄が見つけられなかった | すべての呼び出しに理由 (初回・差し戻し・キャッシュの外れとその原因) を付ける |
+| 段ごとに使うモデルを決める表と、費用を抑える設定への切り替えを運用している。替えた時に質が保たれたかは、別の記録を突き合わせて見ていた | ステージごとのモデルは設定で替えられるようにし、質と金額を同じ記録から同じ表に出す |
+
+## いまの範囲 (v0.1.0)
+
+入っている物: Stage・Ledger (JSONL)・料金表・機械的なゲート (`block` / `repair` / `record` / `waive`)・採点役 (`Judge`) と判定の再利用・校正 (`gateledger calibrate`)・`gateledger report` (端末の表・SVG・HTML)・LLM の受け口 (偽物と Anthropic の SDK)。
+
+まだ入っていない物: 既にあるオーケストレーターの中で記録とゲートだけを使う `with ledger.stage(...)`・振り替えの前後を分けた記録 (理由 `fallback`。いまは応えたモデルの単価で合計を計算する近似)・SQLite の索引 (判定の再利用は、いまは台帳の JSONL を読んで引く)・`cost` と `watch` のコマンド・OpenTelemetry への出口。
+
+レポート・CLI の説明・例外の文は、いまは日本語だけ。変更の一覧は [CHANGELOG.md](CHANGELOG.md)。
+
+## ライセンス
+
+MIT
