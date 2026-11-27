@@ -324,8 +324,10 @@ class Pipeline:
 
     def _judge(
         self, writer: RunWriter, st: _Stage, g: Gate, judge: Judge, output: Any, stage_input: Any, attempt: int
-    ) -> tuple[bool, list[Finding], Judgment]:
+    ) -> tuple[bool, list[Finding], Judgment | None]:
         """採点役のゲートを評価する。同じ見せた物と基準の版の判定があれば、払わずに再利用する。
+
+        - view が None を返したら、見せる物が無い (主張が無い回答など)。採点せず (払わず) 合格にし、判定は残さない。
 
         - 止める根拠に使える判定 (校正済み・頼んだモデルが応えた) を先に選ぶ。
         - block のゲートで、前の判定が参考扱いしか無く、頼むモデルが校正済みなら、採点し直す (rejudge)。
@@ -333,6 +335,8 @@ class Pipeline:
         """
         rubric = judge.rubric.id
         shown = judge.view(output, stage_input)
+        if shown is None:
+            return True, [], None
         judged_fp = fingerprint(shown)
 
         def why_advisory(requested: str, served: str) -> str | None:

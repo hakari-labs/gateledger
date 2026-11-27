@@ -118,6 +118,14 @@ def test_viewで根拠も見せると根拠が変われば採点し直す(tmp_pa
     assert shown["system"] == rubric.read_text(encoding="utf-8")  # 基準は system に置く
 
 
+def test_viewがNoneを返せば採点せず払わずに合格にする(tmp_path, prices, rubric):
+    pipe = build(tmp_path, prices, [reply(FAIL)], rubric, view=lambda out, _: out.get("claim"))
+    [empty] = pipe.run({}).verdicts
+    assert empty.verdict == "pass" and empty.judge is None and pipe.llm.requests == []
+    [graded] = pipe.run({"claim": "a"}).verdicts
+    assert graded.verdict == "fail" and graded.judge is not None and len(pipe.llm.requests) == 1
+
+
 def test_人のラベルでκを測り線を満たした採点役だけが止める(tmp_path, prices, rubric, capsys):
     cal, labels = label_and_calibrate(tmp_path, prices, rubric, n=100, agree=95)
     assert (cal.n, cal.agreement) == (100, 0.95)
