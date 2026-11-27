@@ -94,13 +94,14 @@ class StageRecord(_Record):
 
 
 class CalibrationRef(BaseModel):
-    """判定を使った時点の校正 (採点役と人のラベルの一致)。"""
+    """判定を使った時点の校正 (採点役とラベルの一致)。"""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     kappa: float | None  # None は κ を出せない (どちらかが全部同じ判定)
     n: int  # 突き合わせたラベルの件数
     at: str  # 校正した時刻
+    source: Literal["human", "model_panel"] = "human"  # ラベルの出どころ (人か、別のモデルの合議か)
 
 
 class Judgment(BaseModel):

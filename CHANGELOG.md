@@ -14,6 +14,7 @@ First public release.
 - `Gate` with a required failure mode: `block`, `repair` (one retry with the findings) or `record`. `Pipeline.waive(stage, gate, reason)` is the only way past a gate and is always recorded. Mechanical gates run before judge gates.
 - `Judge`: rubric files versioned by content hash, structured verdicts, and verdict reuse keyed by the fingerprint of what the judge was shown plus the rubric version.
 - Calibration (`gateledger calibrate`): agreement, Cohen's κ with a bootstrap interval and a confusion matrix per (rubric version, served model). A judge may block only with κ ≥ 0.6 on at least 100 labels, and only when the served model is the requested one.
+- Label source on calibrations (`human` / `model_panel`). A calibration from model-panel labels alone grants no blocking power unless `Pipeline(allow_panel_calibration=True)` is set.
 - `gateledger report`: terminal table, SVG for a README and an HTML page.
 - Providers: `FakeProvider` for tests and examples, `AnthropicProvider` (`pip install "gateledger[anthropic]"`).
 

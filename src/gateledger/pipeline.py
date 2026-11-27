@@ -171,9 +171,12 @@ class Pipeline:
         ledger: Ledger,
         prices: str | Path | PriceTable,
         llm: Provider | None = None,
+        allow_panel_calibration: bool = False,
     ) -> None:
         self.name = name
         self.ledger = ledger
+        # True の時だけ、モデルの合議のラベル (人のラベルでない) の校正でも採点役が止められる
+        self.allow_panel_calibration = allow_panel_calibration
         self.prices = prices if isinstance(prices, PriceTable) else PriceTable.load(prices)
         self.llm = llm
         self._stages: dict[str, _Stage] = {}
@@ -340,7 +343,8 @@ class Pipeline:
         judged_fp = fingerprint(shown)
 
         def why_advisory(requested: str, served: str) -> str | None:
-            return advisory_reason(self.ledger.calibration(rubric, served), requested, served)
+            cal = self.ledger.calibration(rubric, served)
+            return advisory_reason(cal, requested, served, self.allow_panel_calibration)
 
         def snapshot(served: str) -> CalibrationRef | None:
             cal = self.ledger.calibration(rubric, served)

@@ -21,9 +21,15 @@ def rubric(tmp_path):
     return path
 
 
-def build(tmp_path, prices, replies, rubric, *, on_fail="block", model=SONNET, view=None):
+def build(tmp_path, prices, replies, rubric, *, on_fail="block", model=SONNET, view=None, allow_panel=False):
     """入力をそのまま出すステージに、採点役のゲートを 1 つ付けた Pipeline。台帳は tmp_path/runs で共有する。"""
-    pipe = Pipeline("t", ledger=Ledger(tmp_path / "runs"), prices=prices, llm=FakeProvider(replies))
+    pipe = Pipeline(
+        "t",
+        ledger=Ledger(tmp_path / "runs"),
+        prices=prices,
+        llm=FakeProvider(replies),
+        allow_panel_calibration=allow_panel,
+    )
 
     @pipe.stage("answer")
     def answer(ctx, x):
@@ -38,15 +44,18 @@ def records(pipe, kind, run_id=None):
     return [r for r in pipe.ledger.read(run_id or pipe.ledger.latest()) if isinstance(r, kind)]
 
 
-def label_and_calibrate(tmp_path, prices, rubric, *, n, agree, model=SONNET):
-    """n 件を採点させ (半分 pass・半分 fail)、人が先頭の agree 件に同意したラベルで校正する。"""
+def label_and_calibrate(tmp_path, prices, rubric, *, n, agree, model=SONNET, panel=False):
+    """n 件を採点させ (半分 pass・半分 fail)、先頭の agree 件に同意したラベルで校正する (panel = モデルの合議のラベル)。"""
     replies = [reply(PASS if i % 2 else FAIL, inp=100, out=10, served=model) for i in range(n)]
     pipe = build(tmp_path, prices, replies, rubric, on_fail="record", model=model)
     rows = []
     for i in range(n):
         [gate] = pipe.run(f"回答 {i}").verdicts
         human = gate.verdict if i < agree else ("fail" if gate.verdict == "pass" else "pass")
-        rows.append({"judged_fp": gate.judge.judged_fp, "human": human})
+        if panel:
+            rows.append({"judged_fp": gate.judge.judged_fp, "label": human, "source": "model_panel"})
+        else:
+            rows.append({"judged_fp": gate.judge.judged_fp, "human": human})
     labels = tmp_path / "labels.jsonl"
     labels.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     return pipe.ledger.calibrate(Rubric.load(rubric).id, model, labels), labels
@@ -147,6 +156,42 @@ def test_人のラベルでκを測り線を満たした採点役だけが止め
     assert main(["calibrate", str(rubric), str(labels), "--model", SONNET, "--dir", str(tmp_path / "runs")]) == 0
     printed = capsys.readouterr().out
     assert "件数 100  一致率 95%  κ 0.90 [" in printed and "止める権限 (κ 0.6 以上・100 件以上): あり" in printed
+
+
+def test_モデルの合議のラベルだけの校正は既定では止める権限を与えない(tmp_path, prices, rubric, capsys):
+    cal, labels = label_and_calibrate(tmp_path, prices, rubric, n=100, agree=95, panel=True)
+    assert cal.source == "model_panel" and cal.shortfall is None  # 線は満たしている
+    assert cal.block_reason().startswith("モデルの合議のラベルだけで校正した")
+
+    pipe = build(tmp_path, prices, [reply(FAIL)], rubric)
+    [gate] = pipe.run("新しい回答").verdicts
+    assert not gate.judge.can_block and gate.judge.calibration.source == "model_panel"
+    run = summarize(pipe.ledger.read(pipe.ledger.latest()))
+    assert run.status == "ok" and "不合格 (合議の校正のみ)" in render_svg(run)
+
+    capsys.readouterr()
+    assert main(["calibrate", str(rubric), str(labels), "--model", SONNET, "--dir", str(tmp_path / "runs")]) == 0
+    printed = capsys.readouterr().out
+    assert "ラベルの出どころ: モデルの合議" in printed and "): なし (モデルの合議のラベルだけで校正した" in printed
+
+
+def test_allow_panel_calibrationを明示すると合議の校正でも止める(tmp_path, prices, rubric):
+    label_and_calibrate(tmp_path, prices, rubric, n=100, agree=95, panel=True)
+    pipe = build(tmp_path, prices, [reply(FAIL)], rubric, allow_panel=True)
+    with pytest.raises(GateBlocked) as e:
+        pipe.run("新しい回答")
+    [gate] = records(pipe, GateRecord)
+    assert gate.judge.can_block
+    assert "モデルの合議のラベル" in render_text(summarize(pipe.ledger.read(e.value.result.run_id)))
+
+
+def test_人のラベルと合議のラベルが混ざったファイルは校正しない(tmp_path, prices, rubric):
+    _, labels = label_and_calibrate(tmp_path, prices, rubric, n=2, agree=2)
+    rows = [json.loads(line) for line in labels.read_text(encoding="utf-8").splitlines()]
+    rows[1] = {"judged_fp": rows[1]["judged_fp"], "label": "pass", "source": "model_panel"}
+    labels.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    with pytest.raises(ValueError, match="混ざって"):
+        Ledger(tmp_path / "runs").calibrate(Rubric.load(rubric).id, SONNET, labels)
 
 
 @pytest.mark.parametrize(("n", "agree", "why"), [(100, 70, "κ 0.40 が 0.6 未満"), (40, 40, "件数 40 が 100 未満")])

@@ -277,13 +277,16 @@ def _advisory_short(j: Judgment) -> str:
     """止める権限が無い理由の短い言い方 (画像のゲートの欄に入る長さ)。"""
     if j.model_served != j.model_requested:
         return "別モデル"
-    return "未校正" if j.calibration is None else "校正不足"
+    if j.calibration is None:
+        return "未校正"
+    return "合議の校正のみ" if (j.advisory_reason or "").startswith("モデルの合議") else "校正不足"
 
 
 def _judge_text(j: Judgment) -> str:
     """採点役の判定を 1 行に: 応えたモデル・基準の版・止める権限 (κ と件数)・再利用。"""
     if j.can_block and j.calibration is not None and j.calibration.kappa is not None:
-        power = f"止める権限あり (κ {j.calibration.kappa:.2f}・{j.calibration.n} 件)"
+        panel = "・モデルの合議のラベル" if j.calibration.source == "model_panel" else ""
+        power = f"止める権限あり (κ {j.calibration.kappa:.2f}・{j.calibration.n} 件{panel})"
     else:
         power = f"参考: {j.advisory_reason}"
     reused = f" · 再利用 (元の実行 {j.reused_from})" if j.reused_from else ""

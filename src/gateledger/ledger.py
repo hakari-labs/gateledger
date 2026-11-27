@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Literal
 
 from . import __version__
-from .calibration import Calibration, Label, measure
+from .calibration import Calibration, Label, Source, measure
 from .prices import PriceTable
 from .records import CallRecord, GateRecord, Record, RunEnd, RunStart, fingerprint, record_adapter
 
@@ -120,20 +120,32 @@ class Ledger:
         return found
 
     def calibrate(self, rubric: str, model: str, labels: str | Path) -> Calibration:
-        """人のラベル (JSONL・1 行に judged_fp と human) を、台帳にある `model` の判定と突き合わせて校正する。
+        """ラベル (JSONL・1 行に judged_fp と human か label) を、台帳にある `model` の判定と突き合わせて校正する。
 
-        human は "pass" か "fail" (採点役の判定の正否ではなく、人が付けた判定)。同じ judged_fp は後の行が効く。
+        判定は "pass" か "fail" (採点役の判定の正否ではなく、ラベルを付けた側の判定)。人のラベルは `human`、
+        別のモデルの合議で作ったラベルは `label` と `"source": "model_panel"` で書く (source の既定は human)。
+        出どころの混ざったファイルは止める (校正の結果に出どころを 1 つだけ残すため)。同じ judged_fp は後の行が効く。
         台帳に判定の無いラベルがあれば止める (黙って外すと、件数と κ が実際と違って見える)。
         """
         human: dict[str, Label] = {}
+        sources: set[str] = set()
         with Path(labels).open(encoding="utf-8") as f:
             for i, line in enumerate(f, 1):
                 if not line.strip():
                     continue
                 row = json.loads(line)
-                if row.get("human") not in ("pass", "fail"):
-                    raise ValueError(f"{labels}:{i} の human は 'pass' か 'fail' です: {row.get('human')!r}")
-                human[row["judged_fp"]] = row["human"]
+                value = row.get("label", row.get("human"))
+                if value not in ("pass", "fail"):
+                    raise ValueError(f"{labels}:{i} の human (または label) は 'pass' か 'fail' です: {value!r}")
+                origin = row.get("source", "human")
+                if origin not in ("human", "model_panel"):
+                    raise ValueError(f"{labels}:{i} の source は 'human' か 'model_panel' です: {origin!r}")
+                sources.add(origin)
+                human[row["judged_fp"]] = value
+        if len(sources) > 1:
+            raise ValueError(
+                f"{labels} に人のラベルとモデルの合議のラベルが混ざっています。出どころごとに分けてください"
+            )
         pairs: list[tuple[Label, Label]] = []
         missing: list[str] = []
         for fp, label in human.items():
@@ -148,7 +160,8 @@ class Ledger:
                 f"{len(missing)} 件のラベルに、台帳 {self.root} の判定がありません (基準 {rubric}・モデル {model})。"
                 f"例: {missing[0]}。基準の版とモデルが、ラベルを付けた判定と同じか見てください"
             )
-        cal = measure(rubric, model, pairs, fingerprint(sorted(human.items())))
+        source: Source = "model_panel" if sources == {"model_panel"} else "human"
+        cal = measure(rubric, model, pairs, fingerprint(sorted(human.items())), source)
         self.calibrations_path.parent.mkdir(parents=True, exist_ok=True)
         with self.calibrations_path.open("a", encoding="utf-8") as f:
             f.write(cal.model_dump_json() + "\n")

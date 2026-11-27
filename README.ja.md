@@ -68,9 +68,10 @@ result = pipe.run(evidence)  # result.output / result.verdicts / result.cost
 - κ と件数は「基準の版 × 応えたモデル」の組ごとに測り、判定の記録に、その時点の κ と件数を残す。
 - 線は引数で下げられない (ゲートを飛ばす引数を作らないのと同じ理由)。値は `gateledger.MIN_KAPPA` と `MIN_LABELS`。
 - block のゲートで、前の判定が参考扱いしか無く、頼む採点役が校正済みなら、払って採点し直す (理由 `rejudge`)。頼む採点役も未校正なら、採点し直しても参考のままなので、前の判定を使う。
+- ラベルの出どころ: 校正には、ラベルが人の物 (`human`) か、別のモデルの合議で作った物 (`model_panel`・silver) かを残す。合議のラベルだけの校正では、人との一致を測っていないので止める権限を与えない。使う人が `Pipeline(..., allow_panel_calibration=True)` を明示した時だけ止められ、レポートには合議のラベルによる権限だと出る。
 - 限界: ラベルを付けるのが 1 人なら、測れるのは「その人との一致」。κ の区間 (ラベルの単位で引き直すブートストラップ) も出すので、件数と一緒に見る。
 
-校正は、人が付けたラベルの JSONL を台帳の判定と突き合わせて測る。1 行に `{"judged_fp": "sha256:…", "human": "pass"}` (`human` は人の判定で `pass` か `fail`)。台帳に判定の無いラベルが 1 件でもあれば止める。
+校正は、ラベルの JSONL を台帳の判定と突き合わせて測る。人のラベルは 1 行に `{"judged_fp": "sha256:…", "human": "pass"}` (`human` は人の判定で `pass` か `fail`)、合議のラベルは `{"judged_fp": "sha256:…", "label": "pass", "source": "model_panel"}`。台帳に判定の無いラベルが 1 件でもあるか、1 つのファイルに出どころが混ざっていれば止める。
 
 ```bash
 gateledger calibrate rubrics/supported.md labels.jsonl --model claude-sonnet-5-5 --dir runs

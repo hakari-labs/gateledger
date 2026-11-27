@@ -89,8 +89,9 @@ Even on an `on_fail="block"` gate, a judge verdict stops the run only when all t
 - The thresholds cannot be lowered by an argument. They are `gateledger.MIN_KAPPA` and `MIN_LABELS`.
 - On a block gate, if the only earlier verdict is advisory and the requested judge is calibrated, the item is judged again (reason `rejudge`).
 - Limitation: with a single labeller, κ measures agreement with that one person. The bootstrap interval of κ is reported alongside the count.
+- Label source: each calibration records where its labels came from, `human` or `model_panel` (labels agreed by other models, a silver standard). A calibration from `model_panel` labels alone does not give the judge the power to block, because agreement with people was never measured. Pass `Pipeline(..., allow_panel_calibration=True)` to accept it explicitly; the report then says the authority rests on model-panel labels.
 
-Calibration matches a JSONL of human labels against the verdicts in the ledger, one line per label: `{"judged_fp": "sha256:…", "human": "pass"}`. It stops if any label has no matching verdict.
+Calibration matches a JSONL of labels against the verdicts in the ledger, one line per label: `{"judged_fp": "sha256:…", "human": "pass"}` for a human label, or `{"judged_fp": "sha256:…", "label": "pass", "source": "model_panel"}` for a model-panel label. It stops if any label has no matching verdict, or if one file mixes the two sources.
 
 ```bash
 gateledger calibrate rubrics/supported.md labels.jsonl --model claude-sonnet-5-5 --dir runs

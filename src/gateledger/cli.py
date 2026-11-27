@@ -1,4 +1,4 @@
-"""コマンドの入口。`gateledger report` (1 回の実行) と `gateledger calibrate` (採点役と人の一致)。"""
+"""コマンドの入口。`gateledger report` (1 回の実行) と `gateledger calibrate` (採点役とラベルの一致)。"""
 
 from __future__ import annotations
 
@@ -20,9 +20,15 @@ def main(argv: list[str] | None = None) -> int:
     report.add_argument("--dir", default="runs", help="記録の置き場 (既定: runs)")
     report.add_argument("--svg", type=Path, help="README に貼る画像の書き出し先")
     report.add_argument("--html", type=Path, help="表つきの頁の書き出し先")
-    cal = sub.add_parser("calibrate", help="採点役の判定と人のラベルの一致 (一致率・κ・混同行列) を測って記録する")
+    cal = sub.add_parser(
+        "calibrate", help="採点役の判定とラベル (人か、モデルの合議) の一致 (一致率・κ・混同行列) を測って記録する"
+    )
     cal.add_argument("rubric", type=Path, help="基準のファイル (版は中身から決まる)")
-    cal.add_argument("labels", type=Path, help="人のラベルの JSONL (1 行に judged_fp と human = pass / fail)")
+    cal.add_argument(
+        "labels",
+        type=Path,
+        help="ラベルの JSONL (1 行に judged_fp と human = pass / fail。合議のラベルは label と source = model_panel)",
+    )
     cal.add_argument("--model", required=True, help="校正する採点役 (応えたモデル)")
     cal.add_argument("--dir", default="runs", help="記録の置き場 (既定: runs)")
     args = parser.parse_args(argv)
@@ -50,14 +56,18 @@ def render_calibration(c: Calibration) -> str:
     ci = f" [{c.kappa_ci[0]:.2f}, {c.kappa_ci[1]:.2f}]" if c.kappa_ci else ""
     kappa = "出せない" if c.kappa is None else f"{c.kappa:.2f}{ci}"
     m = c.confusion
-    power = "あり" if c.shortfall is None else f"なし ({c.shortfall})"
+    reason = c.block_reason()
+    power = "あり" if reason is None else f"なし ({reason})"
+    who = "人" if c.source == "human" else "モデルの合議 (silver・人は見ていない)"
+    side = "人" if c.source == "human" else "合議"
     return (
         "\n".join(
             [
                 f"校正  基準 {c.rubric}  採点役 {c.model}",
+                f"ラベルの出どころ: {who}",
                 f"件数 {c.n}  一致率 {c.agreement:.0%}  κ {kappa}",
                 "",
-                "混同行列 (行 = 人・列 = 採点役)",
+                f"混同行列 (行 = {side}・列 = 採点役)",
                 "          pass   fail",
                 f"  pass  {m['pass']['pass']:5d}  {m['pass']['fail']:5d}",
                 f"  fail  {m['fail']['pass']:5d}  {m['fail']['fail']:5d}",
