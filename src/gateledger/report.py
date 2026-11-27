@@ -76,8 +76,8 @@ class GateSummary:
             return "直して合格 (1 回)" if self.repaired else "合格"
         if self.effective_on_fail == "block":
             return "不合格 (停止)"
-        if self.effective_on_fail == "advisory":
-            return "不合格 (参考)"
+        if self.effective_on_fail == "advisory" and self.judge is not None:
+            return f"不合格 ({_advisory_short(self.judge)})"
         if self.on_fail == "repair":
             return "直しても不合格" if len(self.verdicts) > 1 else "不合格"
         return "不合格 (記録のみ)"
@@ -271,6 +271,13 @@ def _findings_text(findings: list[Finding]) -> str:
         else:
             parts.append(str(f))
     return " / ".join(parts) if parts else "(指摘の中身なし)"
+
+
+def _advisory_short(j: Judgment) -> str:
+    """止める権限が無い理由の短い言い方 (画像のゲートの欄に入る長さ)。"""
+    if j.model_served != j.model_requested:
+        return "別モデル"
+    return "未校正" if j.calibration is None else "校正不足"
 
 
 def _judge_text(j: Judgment) -> str:
@@ -527,7 +534,12 @@ def _summary_columns(run: RunSummary) -> list[tuple[str, str, str, list[tuple[st
     counts = [f"ゲート {len(gates)} 件" if gates else "ゲートなし"]
     if passed:
         counts.append(f"合格 {passed}" + (f" (直して {repaired})" if repaired else ""))
-    for kind, label in (("record", "記録のみ"), ("advisory", "参考"), ("repair", "直しても"), ("block", "停止")):
+    for kind, label in (
+        ("record", "記録のみ"),
+        ("advisory", "止める権限なし"),
+        ("repair", "直しても"),
+        ("block", "停止"),
+    ):
         n = sum(g.final == "fail" and g.effective_on_fail == kind for g in gates)
         if n:
             counts.append(f"不合格 {n} ({label})")
@@ -624,7 +636,8 @@ def render_svg(run: RunSummary) -> str:
         for g in s.gates:
             gy = y + 22 * len(rows)
             rows.append(
-                f"<g><title>{_x(g.gate)}: {_x(g.label)} (落ちた時 {_x(g.on_fail)})</title>{_icon(322, gy - 4.5, g)}"
+                f"<g><title>{_x(g.gate)}: {_x(g.label)} (落ちた時 {_x(g.on_fail)})"
+                f"{_x(f'。止めなかった理由: {g.judge.advisory_reason}') if g.effective_on_fail == 'advisory' and g.judge else ''}</title>{_icon(322, gy - 4.5, g)}"
                 f'<text x="334" y="{gy}" font-size="13" class="t1 mono">{_x(_fit(g.gate, 156, 13))}</text>'
                 f'<text x="500" y="{gy}" font-size="12.5" class="{_TONE_CLASS[g.tone]}">{_x(g.label)}</text></g>'
             )

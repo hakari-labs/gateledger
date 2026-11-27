@@ -149,7 +149,7 @@ def test_κか件数が線に届かない採点役は止めない(tmp_path, pric
     [gate] = pipe.run("新しい回答").verdicts
     assert not gate.judge.can_block and gate.judge.advisory_reason.startswith(why)
     run = summarize(pipe.ledger.read(pipe.ledger.latest()))
-    assert run.status == "ok" and "不合格 (参考)" in render_svg(run)
+    assert run.status == "ok" and "不合格 (校正不足)" in render_svg(run)
 
 
 def test_校正済みでも応えたモデルが違う判定は止める根拠に使わない(tmp_path, prices, rubric):
