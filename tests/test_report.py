@@ -1,0 +1,68 @@
+import xml.etree.ElementTree as ET
+
+import pytest
+
+from gateledger import Gate
+from gateledger.cli import main
+from gateledger.report import render_html, render_svg, render_text, summarize
+
+from conftest import reply
+
+
+def run_with_repair_and_mismatch(make_pipe):
+    pipe = make_pipe(reply("bad", inp=1_000_000, out=0), reply("good", inp=500_000, out=0),
+                     reply("sum", inp=1_000_000, out=0, served="claude-sonnet-5"))
+
+    @pipe.stage("answer", model="claude-opus-5-5")
+    def answer(ctx, x):
+        return ctx.llm.complete([{"role": "user", "content": x}]).text
+
+    @pipe.stage("summary", model="claude-sonnet-5-5")
+    def summary(ctx, x):
+        return ctx.llm.complete([{"role": "user", "content": x}]).text
+
+    pipe.gate("answer", Gate("is_good", check=lambda out, _: out == "good", on_fail="repair"))
+    result = pipe.run("q")
+    return pipe, summarize(pipe.ledger.read(result.run_id))
+
+
+def test_理由別とステージ別の金額(make_pipe):
+    _, run = run_with_repair_and_mismatch(make_pipe)
+    # 初回 = Opus 入力 100 万 ($4) + Sonnet 5 入力 100 万 ($2)、直し = Opus 入力 50 万 ($2)
+    assert run.cost_by_reason == pytest.approx({"initial": 6.0, "repair": 2.0})
+    assert run.total_cost == pytest.approx(8.0)
+    answer, summary = run.stages
+    assert answer.cost_by_reason == pytest.approx({"initial": 4.0, "repair": 2.0})
+    assert answer.attempts == 2
+    assert [g.label for g in answer.gates] == ["直して合格"]
+    assert summary.mismatched and summary.served == ["claude-sonnet-5"]
+
+
+def test_食い違いはレポートに出る(make_pipe):
+    _, run = run_with_repair_and_mismatch(make_pipe)
+    [c] = run.mismatches
+    assert (c.stage, c.model_requested, c.model_served) == ("summary", "claude-sonnet-5-5", "claude-sonnet-5")
+    text = render_text(run)
+    assert "claude-sonnet-5-5 を頼み、claude-sonnet-5 が応えた" in text
+    assert "直して合格" in text and "repair" in text
+
+
+def test_svgとhtmlを書き出せる(make_pipe, tmp_path):
+    pipe, run = run_with_repair_and_mismatch(make_pipe)
+    ET.fromstring(render_svg(run))  # 正しい XML であること
+    assert "<svg" in render_html(run)
+    svg, html = tmp_path / "out" / "r.svg", tmp_path / "out" / "r.html"
+    assert main(["report", "--dir", str(pipe.ledger.root), "--svg", str(svg), "--html", str(html)]) == 0
+    assert svg.exists() and html.exists()
+
+
+def test_例のパイプラインが回る(tmp_path):
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).parent.parent / "examples" / "diagnose.py"
+    spec = importlib.util.spec_from_file_location("diagnose", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.main(runs_dir=tmp_path / "runs", out_dir=tmp_path / "docs")
+    assert (tmp_path / "docs" / "report.svg").exists()

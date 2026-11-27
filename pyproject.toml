@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "gateledger"
+version = "0.0.1"
+description = "多段の LLM パイプラインに、合否と料金の受領記録を残す。サーバー不要。"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = ["pydantic>=2.7"]
+
+[project.optional-dependencies]
+anthropic = ["anthropic>=1.0"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+gateledger = "gateledger.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gateledger"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

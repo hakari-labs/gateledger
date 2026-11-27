@@ -1,0 +1,54 @@
+# Claude の一次の API (Anthropic) の料金。単位は 100 万トークンあたりの USD。
+# 出典: Anthropic の料金表 (2026-11-03 時点)。入力・出力・キャッシュ読みは表の値。
+# キャッシュ書き込みは 5 分キャッシュの値 (入力の 1.25 倍) を倍率から計算した。
+# Haiku 5.5 のキャッシュ読みは表に値が無いため、入力の 0.1 倍を倍率から計算した。
+# Amazon Bedrock・Vertex AI の料金は別建てで、この表には入れていない。
+as_of = "2026-11-03"
+source = "Anthropic API pricing (first-party), 2026-11-03"
+
+[models."claude-opus-5-5"]
+input = 4.00
+output = 20.00
+cache_read = 0.20
+cache_write = 5.00
+
+[models."claude-sonnet-5-5"]
+input = 2.00
+output = 10.00
+cache_read = 0.10
+cache_write = 2.50
+
+[models."claude-haiku-5-5"]
+input = 0.10
+output = 0.50
+cache_read = 0.01
+cache_write = 0.125
+
+# Haiku 5.5 はプロンプトが 10 万トークンを超えると単価が上がる (入力 $0.50 / 出力 $2.50)。
+# キャッシュの 2 つは上と同じ倍率で計算した。
+[models."claude-haiku-5-5".long]
+above_prompt_tokens = 100_000
+input = 0.50
+output = 2.50
+cache_read = 0.05
+cache_write = 0.625
+
+# 前の世代。サーバー側の振り替え (fallbacks) で応えることがあるので入れておく。
+# Opus 5・Sonnet 5 のキャッシュ読みは入力の 0.1 倍を倍率から計算した。
+[models."claude-opus-5"]
+input = 5.00
+output = 25.00
+cache_read = 0.50
+cache_write = 6.25
+
+[models."claude-sonnet-5"]
+input = 2.00
+output = 10.00
+cache_read = 0.20
+cache_write = 2.50
+
+[models."claude-fable-5-2"]
+input = 8.00
+output = 40.00
+cache_read = 0.20
+cache_write = 10.00
