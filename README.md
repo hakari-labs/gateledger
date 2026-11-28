@@ -169,7 +169,7 @@ The author has run a multi-stage LLM system that produces long-form content ever
 | The same prompts were re-sent on every rerun, but nothing said why, so the waste was invisible | Every call carries a reason |
 | Per-stage model choices and cost-saving switches were compared by joining separate logs | Models are configured per stage, and quality and cost come out of the same ledger |
 
-gateledger and its example app were built over two days (27–28 November 2026) with a coding agent (Claude Code) doing the implementation, the evaluation runs and the first drafts of the documents; every commit carries a `Co-Authored-By` trailer. The author set the direction, made the design calls and reviewed every result. The rules in the table above come from the author's own production system.
+gateledger and its example app were built over two days (27–28 November 2026) with a coding agent (Claude Code) doing the implementation, the evaluation runs and the first drafts of the documents; every commit carries a `Co-Authored-By` trailer. The author set the direction, made the design calls and signed off on the work; no person checked the test questions or the labels used to calibrate the judge, as the tables at the top say. The rules in the table above come from the author's own production system.
 
 ## Status (v0.1.0)
 
