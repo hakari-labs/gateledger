@@ -12,12 +12,13 @@ Measured once on the held-out test set of the example app ([maint-agent](https:/
 |---|---|---|---|---|
 | 1.9% [0.9, 3.0] (all 18 affected answers recovered by one repair) | 69.0% [64.3, 73.4] (target 5%, missed) | 16.3% [6.1, 26.5] (target 10%, missed) | $0.174 [0.160, 0.188] at Bedrock list prices | 5.7% [3.2, 8.4] |
 
-| Judge agreement (150 labels) | Cohen's κ |
+| Judge agreement (150 labels, dev set) | Cohen's κ [95% CI, resampling questions] |
 |---|---|
-| Judge vs. model panel (2 LLMs, not human) | 0.85 [0.75, 0.93] |
+| Judge vs. one other model that labelled without seeing the judge's verdicts (Fable 5.2, not human) | 0.37 [0.22, 0.53] |
+| Judge vs. the earlier two-model panel (one of its two labellers was the judge's own model) | 0.85 [0.75, 0.93] |
 | Judge vs. human | not measured |
 
-Because the judge is calibrated only on model-panel labels, it has no power to block, and the unsupported-claim rate is an estimate. [Evaluation report](https://github.com/hakari-labs/maint-agent/blob/main/eval/test_report.md) · [Demo: 30 recorded runs replayed, no live LLM calls](https://hakari-labs.github.io/maint-agent/)
+The judge has no power to block: its labels are not human, and against the other model's labels κ is below the 0.6 bar. The first panel had cleared both numeric thresholds; the rule that model-made labels never grant blocking power is what kept the judge advisory. The 69.0% is therefore the rate under the judge's reading of the rubric. On the 150 dev-set claims the judge failed 68% and the other model 34%, and without human labels it is not known which reading is right. Either way the 5% target was missed. [Evaluation report](https://github.com/hakari-labs/maint-agent/blob/main/eval/test_report.md) · [Demo: 30 recorded runs replayed, no live LLM calls](https://hakari-labs.github.io/maint-agent/)
 
 ```bash
 pip install gateledger
@@ -89,8 +90,8 @@ Even on an `on_fail="block"` gate, a judge verdict stops the run only when all t
 - κ and the label count are tracked per (rubric version, served model), and each verdict records the values in force at the time.
 - The thresholds cannot be lowered by an argument. They are `gateledger.MIN_KAPPA` and `MIN_LABELS`.
 - On a block gate, if the only earlier verdict is advisory and the requested judge is calibrated, the item is judged again (reason `rejudge`).
-- Limitation: with a single labeller, κ measures agreement with that one person. The bootstrap interval of κ is reported alongside the count.
-- Label source: each calibration records where its labels came from, `human` or `model_panel` (labels agreed by other models, a silver standard). A calibration from `model_panel` labels alone does not give the judge the power to block, because agreement with people was never measured. Pass `Pipeline(..., allow_panel_calibration=True)` to accept it explicitly; the report then says the authority rests on model-panel labels.
+- Limitation: with a single labeller, κ measures agreement with that one person. The bootstrap interval of κ is reported alongside the count. The interval resamples labels independently; when several labels come from the same question it is too narrow, so resample by question in your own code (the example app does).
+- Label source: each calibration records where its labels came from, `human` or `model_panel` (labels made by one or more other models, a silver standard). A calibration from `model_panel` labels alone does not give the judge the power to block, because agreement with people was never measured. Pass `Pipeline(..., allow_panel_calibration=True)` to accept it explicitly; the report then says the authority rests on model-panel labels.
 
 Calibration matches a JSONL of labels against the verdicts in the ledger, one line per label: `{"judged_fp": "sha256:…", "human": "pass"}` for a human label, or `{"judged_fp": "sha256:…", "label": "pass", "source": "model_panel"}` for a model-panel label. It stops if any label has no matching verdict, or if one file mixes the two sources.
 
