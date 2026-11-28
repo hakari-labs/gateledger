@@ -5,7 +5,7 @@
 多段の LLM パイプラインに、合否と料金の受領記録を残す。サーバー不要。
 頼んだモデルと応えたモデルを両方記録し、人との一致を測っていない採点役には止める権限を与えない。
 
-![1 回の実行のレポート。上に合否・合計金額・やり直しの割合、その下に費用の内訳の棒、ステージごとの金額とゲートの合否の表](https://raw.githubusercontent.com/<owner>/gateledger/main/docs/report.svg)
+![1 回の実行のレポート。上に合否・合計金額・やり直しの割合、その下に費用の内訳の棒、ステージごとの金額とゲートの合否の表](https://raw.githubusercontent.com/hakari-labs/gateledger/main/docs/report.svg)
 
 実例 (設備保全エージェント・テスト用 202 問) での実測は、テスト用の評価を 1 回だけ回した後にここへ載せる。
 いまの画像は `examples/diagnose.py` を偽物の LLM で回した物で、数字は実測ではない。

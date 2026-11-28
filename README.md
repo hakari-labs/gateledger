@@ -3,10 +3,10 @@
 Pass/fail and cost receipts for multi-stage LLM pipelines. No server, just JSONL files.
 It records both the model you asked for and the model that answered, and a judge model that has not been checked against human labels never gets to stop the pipeline.
 
-![Report for one run: pass/fail, total cost and the share spent on retries at the top, then a cost breakdown bar, then cost and gate results per stage](https://raw.githubusercontent.com/<owner>/gateledger/main/docs/report.svg)
+![Report for one run: pass/fail, total cost and the share spent on retries at the top, then a cost breakdown bar, then cost and gate results per stage](https://raw.githubusercontent.com/hakari-labs/gateledger/main/docs/report.svg)
 
 The image above comes from `examples/diagnose.py` run against a fake LLM, so its numbers are illustrative.
-Measured once on the held-out test set of the example app ([maint-agent](https://github.com/<owner>/maint-agent), an equipment-maintenance QA agent; 192 questions, 95% bootstrap CI). The questions were checked by a panel of two LLMs, not by people, and 10 of the original 202 that the panel flagged were not run:
+Measured once on the held-out test set of the example app ([maint-agent](https://github.com/hakari-labs/maint-agent), an equipment-maintenance QA agent; 192 questions, 95% bootstrap CI). The questions were checked by a panel of two LLMs, not by people, and 10 of the original 202 that the panel flagged were not run:
 
 | Fabricated quotes (before the check) | Unsupported claims (judge estimate) | Wrong answers to unanswerable questions | Cost per question | Share of cost spent on retries |
 |---|---|---|---|---|
@@ -17,7 +17,7 @@ Measured once on the held-out test set of the example app ([maint-agent](https:/
 | Judge vs. model panel (2 LLMs, not human) | 0.85 [0.75, 0.93] |
 | Judge vs. human | not measured |
 
-Because the judge is calibrated only on model-panel labels, it has no power to block, and the unsupported-claim rate is an estimate. [Evaluation report](https://github.com/<owner>/maint-agent/blob/main/eval/test_report.md)
+Because the judge is calibrated only on model-panel labels, it has no power to block, and the unsupported-claim rate is an estimate. [Evaluation report](https://github.com/hakari-labs/maint-agent/blob/main/eval/test_report.md) · [Demo: 30 recorded runs replayed, no live LLM calls](https://hakari-labs.github.io/maint-agent/)
 
 ```bash
 pip install gateledger
