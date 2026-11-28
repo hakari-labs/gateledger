@@ -78,6 +78,24 @@ gateledger calibrate rubrics/supported.md labels.jsonl --model claude-sonnet-5-5
 # 件数・一致率・κ と 95% 区間・混同行列・止める権限の有無を出し、runs/calibration/calibrations.jsonl に追記する
 ```
 
+## 劣化の見張り
+
+`gateledger watch` は、直近の期間の実行を、その前の期間 (基準) の実行と比べ、劣化の疑いがあれば 1 で終わる。cron や CI から回す。
+
+```bash
+gateledger watch --dir runs --window 1d --baseline 14d --pipeline diagnose
+```
+
+| 種類 | 合図 | 決め方 |
+|---|---|---|
+| 事実の変化 | 基準に無かった「応えたモデル」(ステージごと・採点役の基準ごと)。片方にしか無いステージ・ゲート・基準の版 | 検定せずにそのまま出す |
+| 量の変化 | 1 実行あたりの金額 (ステージごと・採点役の基準ごと)・採点役の不合格率と 1 実行あたりの判定の数 (基準ごと)・機械的なゲートの不合格率・`ok` で終わらなかった実行の割合 | 実行を単位にした両側の並べ替え検定。Holm の補正で、1 回の比べの中でどれか 1 つでも誤って鳴る確率を α (既定 0.05) に抑える。差の 95% 区間 (ブートストラップ) と件数を添えて出す |
+
+- 単位を実行にするのは、1 実行の中の判定どうしが似るため。判定を 1 件ずつ数えると誤報が増える。
+- ゲートは最後の試行の判定を数える。免除と、採点しなかった枠 (`view` が `None`) は数えない。どの実行でも同じ値の合図は、入れ替えても変わらないので検定しない。
+- 実行が少ないと、大きな変化しか揺れと分けられない。3 本対 3 本では、ゲートが全部合格から全部不合格に変わっても言えない (分け方が 20 通りしかない)。
+- Python からは `watch(baseline, current)` に実行の列 (`Ledger.read` の記録の列) を 2 つ渡し、`WatchReport` を受け取る。
+
 ## 作らない物
 
 既にある道具で足りる所は作らず、そちらに乗る。
@@ -130,9 +148,9 @@ gateledger calibrate rubrics/supported.md labels.jsonl --model claude-sonnet-5-5
 
 ## いまの範囲 (v0.1.0)
 
-入っている物: Stage・Ledger (JSONL)・料金表・機械的なゲート (`block` / `repair` / `record` / `waive`)・採点役 (`Judge`) と判定の再利用・校正 (`gateledger calibrate`)・`gateledger report` (端末の表・SVG・HTML)・LLM の受け口 (偽物と Anthropic の SDK)。
+入っている物: Stage・Ledger (JSONL)・料金表・機械的なゲート (`block` / `repair` / `record` / `waive`)・採点役 (`Judge`) と判定の再利用・校正 (`gateledger calibrate`)・`gateledger report` (端末の表・SVG・HTML)・`gateledger watch` (劣化の見張り・未公開)・LLM の受け口 (偽物と Anthropic の SDK)。
 
-まだ入っていない物: 既にあるオーケストレーターの中で記録とゲートだけを使う `with ledger.stage(...)`・振り替えの前後を分けた記録 (理由 `fallback`。いまは応えたモデルの単価で合計を計算する近似)・SQLite の索引 (判定の再利用は、いまは台帳の JSONL を読んで引く)・`cost` と `watch` のコマンド・OpenTelemetry への出口。
+まだ入っていない物: 既にあるオーケストレーターの中で記録とゲートだけを使う `with ledger.stage(...)`・振り替えの前後を分けた記録 (理由 `fallback`。いまは応えたモデルの単価で合計を計算する近似)・SQLite の索引 (判定の再利用は、いまは台帳の JSONL を読んで引く)・`cost` のコマンド・OpenTelemetry への出口。
 
 レポート・CLI の説明・例外の文は、いまは日本語だけ。変更の一覧は [CHANGELOG.md](CHANGELOG.md)。
 

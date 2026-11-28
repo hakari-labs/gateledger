@@ -10,6 +10,7 @@ from .pipeline import Pipeline, RunResult, StageContext
 from .prices import PriceTable, UnknownModelError, Usage
 from .providers import AnthropicProvider, Completion, FakeProvider, FakeReply, Provider
 from .report import summarize
+from .watch import WatchReport, watch
 
 __all__ = [
     "MIN_KAPPA",
@@ -31,5 +32,7 @@ __all__ = [
     "StageContext",
     "UnknownModelError",
     "Usage",
+    "WatchReport",
     "summarize",
+    "watch",
 ]

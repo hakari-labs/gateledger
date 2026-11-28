@@ -2,6 +2,12 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/). Before 1.0, minor versions may change the record format.
 
+## [Unreleased]
+
+### Added
+
+- `gateledger watch` and `watch()`: compare recent runs with a baseline period. Facts (a new served model per stage or judge rubric, a stage, gate or rubric version on one side only) are flagged as is; shifts in cost per run, gate and judge fail rates, judged items per run and failed runs are tested with a permutation test over runs, Holm-adjusted. Exits with 1 when degradation is suspected.
+
 ## [0.1.0] - unreleased
 
 First public release.

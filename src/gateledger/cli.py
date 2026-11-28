@@ -1,4 +1,4 @@
-"""コマンドの入口。`gateledger report` (1 回の実行) と `gateledger calibrate` (採点役とラベルの一致)。"""
+"""コマンドの入口。`gateledger report` (1 回の実行)・`gateledger calibrate` (採点役とラベルの一致)・`gateledger watch` (劣化の見張り)。"""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from .calibration import MIN_KAPPA, MIN_LABELS, Calibration
 from .judge import Rubric
 from .ledger import Ledger
 from .report import render_html, render_svg, render_text, summarize
+from .watch import parse_duration, render_watch, select_runs, watch
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -32,9 +33,31 @@ def main(argv: list[str] | None = None) -> int:
     )
     cal.add_argument("--model", required=True, help="Judge to calibrate (the served model)")
     cal.add_argument("--dir", default="runs", help="Ledger directory (default: runs)")
+    w = sub.add_parser(
+        "watch",
+        help="Compare recent runs with a baseline period and flag degradation (exit 1 when suspected)",
+    )
+    w.add_argument("--dir", default="runs", help="Ledger directory (default: runs)")
+    w.add_argument("--window", default="1d", help="Recent period to check, ending now (default: 1d; e.g. 30m, 12h)")
+    w.add_argument("--baseline", default="14d", help="Baseline period just before the window (default: 14d)")
+    w.add_argument("--pipeline", help="Pipeline name. Required when the ledger holds more than one")
+    w.add_argument("--alpha", type=float, default=0.05, help="Family-wise error rate for the shifts (default: 0.05)")
     args = parser.parse_args(argv)
 
     ledger = Ledger(args.dir)
+    if args.command == "watch":
+        try:
+            base, cur = select_runs(
+                ledger,
+                window=parse_duration(args.window),
+                baseline=parse_duration(args.baseline),
+                pipeline=args.pipeline,
+            )
+            found = watch(base, cur, alpha=args.alpha)
+        except ValueError as e:
+            parser.error(str(e))
+        sys.stdout.write(render_watch(found))
+        return 1 if found.suspect else 0
     if args.command == "calibrate":
         result = ledger.calibrate(Rubric.load(args.rubric).id, args.model, args.labels)
         sys.stdout.write(render_calibration(result))

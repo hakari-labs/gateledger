@@ -100,6 +100,24 @@ gateledger calibrate rubrics/supported.md labels.jsonl --model claude-sonnet-5-5
 # appends the result to runs/calibration/calibrations.jsonl
 ```
 
+## Watching for degradation
+
+`gateledger watch` compares the runs of a recent window with the period just before it and exits with 1 when it suspects degradation, so it can run from cron or CI.
+
+```bash
+gateledger watch --dir runs --window 1d --baseline 14d --pipeline diagnose
+```
+
+| Kind | Signals | How it decides |
+|---|---|---|
+| Changes (facts) | A served model not seen in the baseline (per stage, and per judge rubric). A stage, gate or rubric version present on one side only | Flagged as is, no test |
+| Shifts | Cost per run (per stage and per judge rubric), judge fail rate and judged items per run (per rubric), fail rate of each mechanical gate, share of runs that did not end `ok` | Two-sided permutation test with the run as the unit, Holm-adjusted so that the chance of any false alarm in one comparison stays at α (default 0.05). Each shift is printed with its n and a 95% bootstrap interval of the difference |
+
+- The run is the unit because verdicts within one run are not independent; counting them one by one raises false alarms.
+- Gates count the verdict of the last attempt. Waived gates and judge slots that judged nothing (`view` returned `None`) are not counted. A signal that has the same value in every run is not tested, since no split of the runs can change it.
+- With few runs only large shifts can be told from noise: 3 runs against 3 cannot flag even a gate that went from always passing to always failing (there are only 20 ways to split them).
+- From Python, `watch(baseline, current)` takes two lists of runs (each the records from `Ledger.read`) and returns a `WatchReport`.
+
 ## What it does not do
 
 Where a good tool already exists, gateledger leaves the job to it.
@@ -149,9 +167,9 @@ The author has run a multi-stage LLM system that produces long-form content ever
 
 ## Status (v0.1.0)
 
-Included: stages, the JSONL ledger, price tables, mechanical gates (`block` / `repair` / `record` / `waive`), judges (`Judge`) with verdict reuse, calibration (`gateledger calibrate`), `gateledger report` (terminal table, SVG, HTML), and LLM adapters (fake and the Anthropic SDK, `pip install "gateledger[anthropic]"`).
+Included: stages, the JSONL ledger, price tables, mechanical gates (`block` / `repair` / `record` / `waive`), judges (`Judge`) with verdict reuse, calibration (`gateledger calibrate`), `gateledger report` (terminal table, SVG, HTML), `gateledger watch` (degradation checks, not yet released), and LLM adapters (fake and the Anthropic SDK, `pip install "gateledger[anthropic]"`).
 
-Not yet: `with ledger.stage(...)` for using only the ledger and gates inside an existing orchestrator; separate records before and after a fallback (reason `fallback`; today the total uses the served model's price); a SQLite index (verdict reuse reads the JSONL ledger); the `cost` and `watch` commands; an OpenTelemetry exporter.
+Not yet: `with ledger.stage(...)` for using only the ledger and gates inside an existing orchestrator; separate records before and after a fallback (reason `fallback`; today the total uses the served model's price); a SQLite index (verdict reuse reads the JSONL ledger); the `cost` command; an OpenTelemetry exporter.
 
 Reports and CLI output are in English. Exception messages raised by the library (for example, invalid labels or an unknown model) are still in Japanese.
 
