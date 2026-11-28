@@ -4,10 +4,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-### Added
-
-- `gateledger watch` and `watch()`: compare recent runs with a baseline period. Facts (a new served model per stage or judge rubric, a stage, gate or rubric version on one side only) are flagged as is; shifts in cost per run, gate and judge fail rates, judged items per run and failed runs are tested with a permutation test over runs, Holm-adjusted. Exits with 1 when degradation is suspected.
-
 ## [0.1.0] - unreleased
 
 First public release.
@@ -22,6 +18,7 @@ First public release.
 - Calibration (`gateledger calibrate`): agreement, Cohen's κ with a bootstrap interval and a confusion matrix per (rubric version, served model). A judge may block only with κ ≥ 0.6 on at least 100 labels, and only when the served model is the requested one.
 - Label source on calibrations (`human` / `model_panel`). A calibration from model-panel labels alone grants no blocking power unless `Pipeline(allow_panel_calibration=True)` is set.
 - `gateledger report`: terminal table, SVG for a README and an HTML page.
+- `gateledger watch` and `watch()`: compare recent runs with a baseline period. Facts (a new served model per stage or judge rubric, a stage, gate or rubric version on one side only) are flagged as is; shifts in cost per run, gate and judge fail rates, judged items per run and failed runs are tested with a permutation test over runs, Holm-adjusted. Exits with 1 when degradation is suspected.
 - Providers: `FakeProvider` for tests and examples, `AnthropicProvider` (`pip install "gateledger[anthropic]"`).
 
 ### Known limitations
@@ -29,3 +26,4 @@ First public release.
 - Exception messages raised by the library are in Japanese. Reports, CLI output and the reasons recorded on judge verdicts (`advisory_reason`) are in English.
 - Fallback calls are not yet recorded separately from the original call; the total uses the served model's price.
 - Verdict reuse reads the JSONL ledger directly (no SQLite index yet).
+- `watch` has been tried in one small experiment only (10 runs per side: 3 of 4 injected faults flagged, one unchanged rerun not flagged). Its false-alarm rate has not been measured.

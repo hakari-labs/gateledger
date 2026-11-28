@@ -6,7 +6,8 @@ It records both the model you asked for and the model that answered, and a judge
 ![Report for one run: pass/fail, total cost and the share spent on retries at the top, then a cost breakdown bar, then cost and gate results per stage](https://raw.githubusercontent.com/hakari-labs/gateledger/main/docs/report.svg)
 
 The image above comes from `examples/diagnose.py` run against a fake LLM, so its numbers are illustrative.
-Measured once on the held-out test set of the example app ([maint-agent](https://github.com/hakari-labs/maint-agent), an equipment-maintenance QA agent; 192 questions, 95% bootstrap CI). The questions were checked by a panel of two LLMs, not by people, and 10 of the original 202 that the panel flagged were not run:
+
+The numbers below were measured once on the held-out test set of the example app ([maint-agent](https://github.com/hakari-labs/maint-agent), an equipment-maintenance QA agent; 192 questions, 95% bootstrap CI). The questions were checked by a panel of two LLMs, not by people, and 10 of the original 202 that the panel flagged were not run:
 
 | Fabricated quotes (before the check) | Unsupported claims (judge estimate) | Wrong answers to unanswerable questions | Cost per question | Share of cost spent on retries |
 |---|---|---|---|---|
@@ -70,7 +71,7 @@ A longer example with a judge, a waived gate and a model mismatch is in [`exampl
 | No argument skips a gate | To go past a gate, call `pipe.waive(stage, gate, reason)`. Every run then records `waived` with the reason |
 | The failure mode is required | `block` (stop), `repair` (pass the findings back and retry once; anything left is recorded and the run goes on) or `record` (record only) |
 | Unknown models are an error | A stage's model is checked against the price table when the stage is added. If the model that answered is not in the table, the call is recorded with an empty cost and then raises. It is never booked as $0 |
-| Every call has a reason | `initial` / `repair` / `rejudge` / `fallback`, so cost per reason is a plain aggregation |
+| Every call has a reason | `initial` / `repair` / `rejudge`, so cost per reason is a plain aggregation (`fallback` is reserved and not written yet) |
 | Requested and served model | Cost uses the served model's price. A mismatch shows up in the report. LiteLLM and Inspect AI also record both sides of a fallback; what gateledger adds is that the served model decides whether a judge's verdict may block (see the next section) |
 | Fingerprints | Stage input and output are stored as the SHA-256 of normalized JSON |
 | Mechanical checks first | Within a stage, mechanical gates run before judge gates regardless of the order they were added, so nothing a free check already rejected is sent to a paid judge |
@@ -79,7 +80,7 @@ A longer example with a judge, a waived gate and a model mismatch is in [`exampl
 
 ## When a judge may stop the pipeline
 
-Even on an `on_fail="block"` gate, a judge verdict stops the run only when all three conditions hold. Otherwise the verdict is recorded as advisory (with `advisory_reason`) and the run continues; the report shows why it did not stop (uncalibrated, below the bar, or a different model answered).
+Even on an `on_fail="block"` gate, a judge verdict stops the run only when all three conditions hold. Otherwise the verdict is recorded as advisory (with `advisory_reason`) and the run continues; the report shows why it did not stop (uncalibrated, below the bar, panel labels only, or a different model answered).
 
 | Condition | Threshold | Why |
 |---|---|---|
@@ -118,6 +119,7 @@ gateledger watch --dir runs --window 1d --baseline 14d --pipeline diagnose
 - Gates count the verdict of the last attempt. Waived gates and judge slots that judged nothing (`view` returned `None`) are not counted. A signal that has the same value in every run is not tested, since no split of the runs can change it.
 - With few runs only large shifts can be told from noise: 3 runs against 3 cannot flag even a gate that went from always passing to always failing (there are only 20 ways to split them).
 - From Python, `watch(baseline, current)` takes two lists of runs (each the records from `Ledger.read`) and returns a `WatchReport`.
+- Tried once on the example app, 10 runs per side: it flagged 3 of 4 deliberately broken configurations (exact 95% interval 19–99%) and missed the one where a manual was removed from the index. One unchanged rerun raised no alarm, which says nothing about the false-alarm rate. [Experiment notes (Japanese)](https://github.com/hakari-labs/maint-agent/blob/main/eval/watch_experiment.md)
 
 ## What it does not do
 
@@ -161,15 +163,17 @@ The author has run a multi-stage LLM system that produces long-form content ever
 | "Optional" checks were eventually left switched off | No skip argument. Waivers are explicit, per gate, and always recorded |
 | A defect visible from the input alone was found after an expensive, irreversible stage that took hours | A check goes where its inputs are available; input-only checks run before the expensive stage |
 | A model missing from the price table was booked at $0, hiding its cost | Unknown models raise |
-| The judge's provider hit its rate limit and judging failed in every pipeline | Judges have a fixed fallback order used only when a model is unavailable, never on bad content such as broken JSON |
+| The judge's provider hit its rate limit and judging failed in every pipeline | A judge reply that cannot be parsed raises; it is never retried on another model. Moving to another model when one is unavailable is left to the provider or a router, and a verdict from the stand-in is recorded under the model that answered and cannot block |
 | A default model name was routed to the wrong provider and failed | The provider is chosen from the model name, and the served model is checked on the response and recorded |
 | Re-judging everything whenever the judge changed made costs jump | Freshness depends on content and rubric version; the model is only recorded |
 | The same prompts were re-sent on every rerun, but nothing said why, so the waste was invisible | Every call carries a reason |
 | Per-stage model choices and cost-saving switches were compared by joining separate logs | Models are configured per stage, and quality and cost come out of the same ledger |
 
+gateledger and its example app were built over two days (27–28 November 2026) with a coding agent (Claude Code) doing the implementation, the evaluation runs and the first drafts of the documents; every commit carries a `Co-Authored-By` trailer. The author set the direction, made the design calls and reviewed every result. The rules in the table above come from the author's own production system.
+
 ## Status (v0.1.0)
 
-Included: stages, the JSONL ledger, price tables, mechanical gates (`block` / `repair` / `record` / `waive`), judges (`Judge`) with verdict reuse, calibration (`gateledger calibrate`), `gateledger report` (terminal table, SVG, HTML), `gateledger watch` (degradation checks, not yet released), and LLM adapters (fake and the Anthropic SDK, `pip install "gateledger[anthropic]"`).
+Included: stages, the JSONL ledger, price tables, mechanical gates (`block` / `repair` / `record` / `waive`), judges (`Judge`) with verdict reuse, calibration (`gateledger calibrate`), `gateledger report` (terminal table, SVG, HTML), `gateledger watch` (degradation checks), and LLM adapters (fake and the Anthropic SDK, `pip install "gateledger[anthropic]"`).
 
 Not yet: `with ledger.stage(...)` for using only the ledger and gates inside an existing orchestrator; separate records before and after a fallback (reason `fallback`; today the total uses the served model's price); a SQLite index (verdict reuse reads the JSONL ledger); the `cost` command; an OpenTelemetry exporter.
 

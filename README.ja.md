@@ -24,9 +24,6 @@
 
 ```bash
 pip install gateledger
-python examples/diagnose.py      # 最小のパイプラインを回し、docs/report.svg を出す (リポジトリを取り出した場所で)
-gateledger report --dir examples/runs --svg docs/report.svg --html docs/report.html
-uv sync --extra dev && uv run pytest   # 開発の検査 (CI は ruff・mypy --strict・pytest を uv.lock の版で回す)
 ```
 
 ## 最小の例
@@ -59,7 +56,7 @@ result = pipe.run(evidence)  # result.output / result.verdicts / result.cost
 | ゲートを飛ばす引数は無い | 通さずに進める時は `pipe.waive(ステージ, ゲート, 理由)` を書く。実行のたびに `waived` と理由が記録に残る |
 | 落ちた時の扱いは省略できない | `block` (止める)・`repair` (指摘を渡して 1 回だけ直させ、残れば記録して進む)・`record` (記録だけ) |
 | 料金表に無いモデルはエラー | ステージを足す時点で確かめる。応えたモデルが表に無い時は、金額を空にした記録を残してからエラーにする (0 円とは書かない) |
-| 呼び出しごとに理由 | `initial` / `repair` / `rejudge` / `fallback`。理由別の金額が集計だけで出る |
+| 呼び出しごとに理由 | `initial` / `repair` / `rejudge`。理由別の金額が集計だけで出る (`fallback` は名前だけあり、まだ書かない) |
 | 頼んだモデルと応えたモデルの両方 | 金額は応えたモデルの単価で出す。食い違いはレポートに出る。振り替えの前後のモデルは LiteLLM や Inspect AI も記録する。gateledger が足すのは、応えたモデルで採点役の判定に止める権限があるかを決める事 (次の節) |
 | 指紋 | ステージの入力と出力は、正規化した JSON の SHA-256 で記録する |
 | 機械的な点検が先 | 同じステージのゲートは、足した順にかかわらず機械的な点検を先に、採点役を後に掛ける。安い点検で止まった物に採点の料金を払わない |
@@ -69,7 +66,7 @@ result = pipe.run(evidence)  # result.output / result.verdicts / result.cost
 
 ## 採点役に止める権限を与える線
 
-`on_fail="block"` のゲートでも、採点役の判定で止めるのは、次の 3 つを全部満たす時だけ。満たさない判定は「参考」として記録し (`advisory_reason` に理由)、止めずに進む。レポートでは「不合格 (未校正)」のように止めなかった理由つきで出る (ほかに「校正不足」「別モデル」)。
+`on_fail="block"` のゲートでも、採点役の判定で止めるのは、次の 3 つを全部満たす時だけ。満たさない判定は「参考」として記録し (`advisory_reason` に理由)、止めずに進む。レポートでは `fail (uncalibrated)` のように、止めなかった理由つきで出る (ほかに `below the bar`・`panel labels only`・`other model`)。
 
 | 条件 | 線 | 理由 |
 |---|---|---|
@@ -107,6 +104,7 @@ gateledger watch --dir runs --window 1d --baseline 14d --pipeline diagnose
 - ゲートは最後の試行の判定を数える。免除と、採点しなかった枠 (`view` が `None`) は数えない。どの実行でも同じ値の合図は、入れ替えても変わらないので検定しない。
 - 実行が少ないと、大きな変化しか揺れと分けられない。3 本対 3 本では、ゲートが全部合格から全部不合格に変わっても言えない (分け方が 20 通りしかない)。
 - Python からは `watch(baseline, current)` に実行の列 (`Ledger.read` の記録の列) を 2 つ渡し、`WatchReport` を受け取る。
+- 例のアプリで 1 度だけ試した (片側 10 実行)。わざと壊した 4 通りのうち 3 通りに気付き (正確な 95% 区間 19〜99%)、索引から 1 冊抜いた回は見逃した。何も変えない回は 1 回で、鳴らなかったが、誤報の率は言えない。[実験の記録](https://github.com/hakari-labs/maint-agent/blob/main/eval/watch_experiment.md)
 
 ## 作らない物
 
@@ -140,7 +138,7 @@ gateledger watch --dir runs --window 1d --baseline 14d --pipeline diagnose
  "findings":[{"claim":"水抜きとエレメントの交換","reason":"次の確認が引用に無い"}],
  "judge":{"rubric":"supported@bf57b3922ae8","judged_fp":"sha256:7a2b…",
   "model_requested":"claude-sonnet-5-5","model_served":"claude-sonnet-5-5","score":0.5,"cost_usd":0.0039,
-  "reused_from":null,"saved_usd":null,"calibration":null,"advisory_reason":"校正なし (人のラベルとの一致を測っていない)"}}
+  "reused_from":null,"saved_usd":null,"calibration":null,"advisory_reason":"not calibrated (agreement with human labels not measured)"}}
 ```
 
 ## なぜこの形なのか (実運用で起きた事)
@@ -153,19 +151,29 @@ gateledger watch --dir runs --window 1d --baseline 14d --pipeline diagnose
 | 「任意で飛ばせる点検」は、いつか必ず飛ばされたままになった | 飛ばす引数は作らない。通さずに進める時は、点検 1 つずつ明示し、記録に必ず出す |
 | 後戻りできない高い段 (数時間かかる処理) の後で、入力だけで分かる欠陥に気付いた | 「その点検に何が要るか」で置き場を決める。入力だけで分かる点検は、高い段の前に全部置く |
 | 料金表に無いモデルが 0 円で記録され、費用が見えなくなった | 料金表に無いモデルはエラーにする |
-| 採点役の提供元が上限に達し、採点がどのパイプラインでも落ちた | 採点役は順番を決めておき、「使えない」時だけ次へ落とす。中身の失敗 (JSON の崩れなど) では替えない |
+| 採点役の提供元が上限に達し、採点がどのパイプラインでも落ちた | 読めない応答 (JSON の崩れなど) は例外で止め、別のモデルで聞き直さない。使えない時に別のモデルへ替えるのは提供元や振り分けの道具に任せ、替わって応えたモデルの判定は、応えたモデルの名前で記録し、止める権限を与えない |
 | 既定のモデル名が別の提供元の口に渡って落ちた | 提供元はモデル名から決める。頼んだモデルが実際に受け付けられたかを、応答の側で確かめて記録する |
 | 採点役が替わるたびに全件を採点し直すと、料金が跳ねた | 判定の鮮度は「中身と基準の版」で決め、モデルは記録だけにする |
-| 流し直しのたびに同じ依頼文が送られていたが、なぜ送ったかが残っておらず、無駄が見つけられなかった | すべての呼び出しに理由 (初回・差し戻し・キャッシュの外れとその原因) を付ける |
+| 流し直しのたびに同じ依頼文が送られていたが、なぜ送ったかが残っておらず、無駄が見つけられなかった | すべての呼び出しに理由 (初回・直し・採点し直し) を付ける |
 | 段ごとに使うモデルを決める表と、費用を抑える設定への切り替えを運用している。替えた時に質が保たれたかは、別の記録を突き合わせて見ていた | ステージごとのモデルは設定で替えられるようにし、質と金額を同じ記録から同じ表に出す |
+
+gateledger と例のアプリ (maint-agent) は、2026-11-27〜28 の 2 日間に、コーディングエージェント (Claude Code) に実装・評価の実行・文書の下書きを任せて作った (各コミットの `Co-Authored-By`)。方針と設計の判断、それに結果の検収は作者がした。
 
 ## いまの範囲 (v0.1.0)
 
-入っている物: Stage・Ledger (JSONL)・料金表・機械的なゲート (`block` / `repair` / `record` / `waive`)・採点役 (`Judge`) と判定の再利用・校正 (`gateledger calibrate`)・`gateledger report` (端末の表・SVG・HTML)・`gateledger watch` (劣化の見張り・未公開)・LLM の受け口 (偽物と Anthropic の SDK)。
+入っている物: Stage・Ledger (JSONL)・料金表・機械的なゲート (`block` / `repair` / `record` / `waive`)・採点役 (`Judge`) と判定の再利用・校正 (`gateledger calibrate`)・`gateledger report` (端末の表・SVG・HTML)・`gateledger watch` (劣化の見張り)・LLM の受け口 (偽物と Anthropic の SDK)。
 
 まだ入っていない物: 既にあるオーケストレーターの中で記録とゲートだけを使う `with ledger.stage(...)`・振り替えの前後を分けた記録 (理由 `fallback`。いまは応えたモデルの単価で合計を計算する近似)・SQLite の索引 (判定の再利用は、いまは台帳の JSONL を読んで引く)・`cost` のコマンド・OpenTelemetry への出口。
 
-レポート・CLI の説明・例外の文は、いまは日本語だけ。変更の一覧は [CHANGELOG.md](CHANGELOG.md)。
+レポートと CLI の出力は英語。ライブラリが投げる例外の文 (ラベルの不備・料金表に無いモデルなど) は、まだ日本語。変更の一覧は [CHANGELOG.md](CHANGELOG.md)。
+
+## 開発
+
+```bash
+uv sync --extra dev
+uv run pytest && uv run ruff check && uv run mypy   # CI は同じ物を uv.lock の版で回す
+python examples/diagnose.py                        # docs/report.svg と docs/report.html を作り直す
+```
 
 ## ライセンス
 
