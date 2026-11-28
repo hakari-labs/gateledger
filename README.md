@@ -70,7 +70,7 @@ A longer example with a judge, a waived gate and a model mismatch is in [`exampl
 | The failure mode is required | `block` (stop), `repair` (pass the findings back and retry once; anything left is recorded and the run goes on) or `record` (record only) |
 | Unknown models are an error | A stage's model is checked against the price table when the stage is added. If the model that answered is not in the table, the call is recorded with an empty cost and then raises. It is never booked as $0 |
 | Every call has a reason | `initial` / `repair` / `rejudge` / `fallback`, so cost per reason is a plain aggregation |
-| Requested and served model | Cost uses the served model's price. A mismatch shows up in the report |
+| Requested and served model | Cost uses the served model's price. A mismatch shows up in the report. LiteLLM and Inspect AI also record both sides of a fallback; what gateledger adds is that the served model decides whether a judge's verdict may block (see the next section) |
 | Fingerprints | Stage input and output are stored as the SHA-256 of normalized JSON |
 | Mechanical checks first | Within a stage, mechanical gates run before judge gates regardless of the order they were added, so nothing a free check already rejected is sent to a paid judge |
 | Verdict reuse | The key is the fingerprint of what the judge was shown (`view`) plus the rubric version. The model is recorded but not part of the key, so switching judges reuses earlier verdicts at no cost. A reused verdict keeps the original run id and the amount it saved. If `view` returns `None`, nothing is judged (no cost, treated as pass) |
@@ -130,6 +130,7 @@ Where a good tool already exists, gateledger leaves the job to it.
 | RAG metric definitions | Ragas | Use names and definitions people already know |
 | Output tests in pytest | DeepEval | CI tests already exist |
 | Validating one call's output and re-asking | Structured outputs, Pydantic | The SDK does this |
+| Routing and fallback across models and providers | LiteLLM | gateledger only records which model answered |
 
 It is not an orchestrator either (no parallelism, resume or scheduling). `Pipeline` calls its stages in order and is meant to be called from inside whatever orchestrator you already use.
 
