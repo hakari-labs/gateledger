@@ -1,0 +1,17 @@
+# GitHub で release を出すと、whl と sdist を作って PyPI へ上げる (Trusted Publishing・鍵は置かない)。
+# 先に PyPI 側で pending publisher (workflow publish.yml・environment pypi) を足し、GitHub に environment pypi を作っておく。
+name: Publish
+on:
+  release:
+    types: [published]
+jobs:
+  pypi:
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv build
+      - uses: pypa/gh-action-pypi-publish@release/v1
