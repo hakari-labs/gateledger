@@ -8,7 +8,16 @@ from .judge import Judge, Rubric
 from .ledger import Ledger
 from .pipeline import Pipeline, RunResult, StageContext
 from .prices import PriceTable, UnknownModelError, Usage
-from .providers import AnthropicProvider, Completion, FakeProvider, FakeReply, Provider
+from .providers import (
+    AnthropicProvider,
+    CallBudget,
+    ClaudeCLIProvider,
+    Completion,
+    FakeProvider,
+    FakeReply,
+    Provider,
+    RateLimited,
+)
 from .report import summarize
 from .watch import WatchReport, watch
 
@@ -17,6 +26,8 @@ __all__ = [
     "MIN_LABELS",
     "AnthropicProvider",
     "Calibration",
+    "CallBudget",
+    "ClaudeCLIProvider",
     "Completion",
     "FakeProvider",
     "FakeReply",
@@ -27,6 +38,7 @@ __all__ = [
     "Pipeline",
     "PriceTable",
     "Provider",
+    "RateLimited",
     "Rubric",
     "RunResult",
     "StageContext",

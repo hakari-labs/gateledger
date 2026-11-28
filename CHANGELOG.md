@@ -4,6 +4,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+Planned as 0.2.0. Nothing here is on PyPI yet.
+
+### Added
+
+- `ClaudeCLIProvider`: calls Claude Code's `claude -p` as one LLM call, with tools, settings and MCP switched off and the system prompt replaced, in an empty working directory. Cache reads and writes are counted as input, so the recorded cost is what the same single request would cost at API list prices. Optional `raw_dir` keeps each raw CLI result. A usage limit (HTTP 429) raises `RateLimited`, separate from other errors. Moved from the example app (maint-agent), unchanged apart from messages.
+- `CallBudget`: wraps any provider and raises before a call would exceed `limit`; the count so far is in `used`. Also moved from maint-agent.
+
 ## [0.1.0] - 2026-11-28
 
 First public release.

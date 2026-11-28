@@ -175,6 +175,8 @@ gateledger and its example app were built over two days (27–28 November 2026) 
 
 Included: stages, the JSONL ledger, price tables, mechanical gates (`block` / `repair` / `record` / `waive`), judges (`Judge`) with verdict reuse, calibration (`gateledger calibrate`), `gateledger report` (terminal table, SVG, HTML), `gateledger watch` (degradation checks), and LLM adapters (fake and the Anthropic SDK, `pip install "gateledger[anthropic]"`).
 
+Unreleased (0.2.0, not on PyPI yet): `ClaudeCLIProvider` (one `claude -p` call per request, tools and settings off) and `CallBudget` (wraps any provider and stops before a call limit is exceeded).
+
 Not yet: `with ledger.stage(...)` for using only the ledger and gates inside an existing orchestrator; separate records before and after a fallback (reason `fallback`; today the total uses the served model's price); a SQLite index (verdict reuse reads the JSONL ledger); the `cost` command; an OpenTelemetry exporter.
 
 Reports and CLI output are in English. Exception messages raised by the library (for example, invalid labels or an unknown model) are still in Japanese.

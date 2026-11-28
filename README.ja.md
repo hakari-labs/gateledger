@@ -163,6 +163,8 @@ gateledger と例のアプリ (maint-agent) は、2026-11-27〜28 の 2 日間�
 
 入っている物: Stage・Ledger (JSONL)・料金表・機械的なゲート (`block` / `repair` / `record` / `waive`)・採点役 (`Judge`) と判定の再利用・校正 (`gateledger calibrate`)・`gateledger report` (端末の表・SVG・HTML)・`gateledger watch` (劣化の見張り)・LLM の受け口 (偽物と Anthropic の SDK)。
 
+未公開 (0.2.0・PyPI にはまだ無い): `ClaudeCLIProvider` (`claude -p` を 1 回の呼び出しとして使う・道具と設定は切る) と `CallBudget` (どの受け口でも包み、呼び出しの数が上限を超える前に止める)。
+
 まだ入っていない物: 既にあるオーケストレーターの中で記録とゲートだけを使う `with ledger.stage(...)`・振り替えの前後を分けた記録 (理由 `fallback`。いまは応えたモデルの単価で合計を計算する近似)・SQLite の索引 (判定の再利用は、いまは台帳の JSONL を読んで引く)・`cost` のコマンド・OpenTelemetry への出口。
 
 レポートと CLI の出力は英語。ライブラリが投げる例外の文 (ラベルの不備・料金表に無いモデルなど) は、まだ日本語。変更の一覧は [CHANGELOG.md](CHANGELOG.md)。

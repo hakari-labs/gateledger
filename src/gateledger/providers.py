@@ -1,14 +1,20 @@
 """LLM の受け口。ライブラリが知る必要があるのは、応えたモデルとトークン数だけ。
 
-実装は 2 つ:
+実装は 3 つと、包み 1 つ:
 - FakeProvider: 決まった応答を順に返す (テストとデモ用)
 - AnthropicProvider: Anthropic の Python SDK で呼ぶ (`pip install gateledger[anthropic]`)
+- ClaudeCLIProvider: Claude Code の `claude -p` を 1 回の呼び出しとして使う (追加の依存なし)
+- CallBudget: どの受け口でも包み、呼び出しの数が上限を超える前に止める
 """
 
 from __future__ import annotations
 
+import json
+import subprocess
+import tempfile
 from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol
 
 from pydantic import BaseModel, Field
@@ -103,3 +109,92 @@ class AnthropicProvider:
             stop_reason=resp.stop_reason,
             raw=resp,
         )
+
+
+class ClaudeCLIProvider:
+    """`claude -p` を 1 回の呼び出しとして使う。料金表のモデル名 (claude-sonnet-5-5 など) で頼む。
+
+    - 道具・設定・MCP を全部切り、指示は --system-prompt で置き換える (Claude Code の指示文を混ぜない)。
+      作業場所の CLAUDE.md なども読ませないよう、空の一時ディレクトリで動かす。
+    - 画像は stream-json の入力で、Messages API と同じ image ブロックのまま渡せる。
+    - usage の読み方: CLI は依頼文をキャッシュに書くが、直接の 1 回の API 呼び出しではキャッシュは使われない。
+      だからキャッシュの読み書きのトークンも input に足して記録する。記録の金額は「API の定価で同じ依頼を
+      1 回送ったら幾らか」の換算になる (サブスクの中で呼んだ時の実際の支払いではない)。
+    - CLI の生の応答は raw_dir に 1 件 1 ファイルで残す (監査用・既定は残さない)。
+    - 利用の上限 (HTTP 429) は RateLimited で、ほかの誤りと分けて止める。
+    """
+
+    def __init__(self, *, raw_dir: Path | None = None, timeout: int = 600) -> None:
+        self.raw_dir = raw_dir
+        self.timeout = timeout
+
+    def complete(self, model: str, messages: list[dict[str, Any]], *, system: str = "", **_: Any) -> Completion:
+        lines = "".join(json.dumps({"type": "user", "message": m}) + "\n" for m in messages)
+        cmd = [
+            "claude",
+            "-p",
+            "--model",
+            model,
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--tools",
+            "",
+            "--setting-sources",
+            "",
+            "--strict-mcp-config",
+            "--no-session-persistence",
+            "--system-prompt",
+            system or "You are a careful assistant.",
+        ]
+        with tempfile.TemporaryDirectory() as cwd:
+            proc = subprocess.run(
+                cmd, input=lines, capture_output=True, text=True, cwd=cwd, timeout=self.timeout, check=False
+            )  # 終了コードより result の行を見る (下で理由つきで止める)
+        events = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+        result = next((e for e in events if e.get("type") == "result"), None)
+        if result is None:
+            raise RuntimeError(f"claude -p が結果を返しませんでした (終了 {proc.returncode}): {proc.stderr[-500:]}")
+        if self.raw_dir is not None:
+            self.raw_dir.mkdir(parents=True, exist_ok=True)
+            (self.raw_dir / f"{result['session_id']}.json").write_text(json.dumps(result, ensure_ascii=False, indent=1))
+        return completion_from_cli(result)
+
+
+class RateLimited(RuntimeError):
+    """claude -p が利用の上限 (HTTP 429) を返した。枠が戻ってから、同じ命令で続きから回す。"""
+
+
+def completion_from_cli(result: dict[str, Any]) -> Completion:
+    """`claude -p` の result の行を Completion にする。応えたモデルが 2 つ以上なら、1 件の記録にできないので止める。"""
+    if result.get("api_error_status") == 429:
+        raise RateLimited(f"claude -p が利用の上限に当たりました: {result.get('result')!r}")
+    if result.get("is_error"):
+        raise RuntimeError(f"claude -p がエラーを返しました: {result.get('result')!r}")
+    served = list(result["modelUsage"])
+    if len(served) != 1:
+        raise RuntimeError(f"1 回の呼び出しで応えたモデルが 1 つではありません: {served}")
+    u = result["usage"]
+    prompt = u["input_tokens"] + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0)
+    return Completion(
+        text=result["result"],
+        model_served=served[0],
+        usage=Usage(input=prompt, output=u["output_tokens"]),
+        stop_reason=result.get("stop_reason"),
+        raw=result,
+    )
+
+
+class CallBudget:
+    """受け口を包み、呼び出しの数を数えて、上限を超える前に止める。数えた数は `used` に残る。"""
+
+    def __init__(self, inner: Provider, limit: int) -> None:
+        self.inner, self.limit, self.used = inner, limit, 0
+
+    def complete(self, model: str, messages: list[dict[str, Any]], **kwargs: Any) -> Completion:
+        if self.used >= self.limit:
+            raise RuntimeError(f"LLM の呼び出しが上限 {self.limit} 回に達しました (使った回数 {self.used})")
+        self.used += 1
+        return self.inner.complete(model, messages, **kwargs)
