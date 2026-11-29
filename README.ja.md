@@ -22,6 +22,8 @@
 
 採点役に止める権限は無い。ラベルが人の物でなく、別のモデルのラベルとの κ も線 0.6 に届かない。最初の合議は数字の線を 2 つとも超えていて、採点役を参考に留めたのは「モデルが付けたラベルでは止める権限を与えない」という決まりだった。このため 69.0% は、採点役の基準の読みでの率になる。開発用の 150 件の主張では、採点役の不合格は 68%・別のモデルは 34% で、人のラベルが無いのでどちらの読みが正しいかは分からない。どちらでも目標 5% には届かなかった。[評価レポート](https://github.com/hakari-labs/maint-agent/blob/main/eval/test_report.md) · [デモ: 録った 30 回の実行を再生・LLM は呼ばない](https://hakari-labs.github.io/maint-agent/)
 
+記事 (Zenn): [保全マニュアルの RAG で幻覚を 4 つに分けて測った](https://zenn.dev/hakari_labs/articles/maintenance-rag-hallucination-4types) · [LLM の採点役に止める権限を与えてよいか](https://zenn.dev/hakari_labs/articles/llm-judge-authority-receipts) · [多段の LLM パイプラインでやり直しに払った金額を出す](https://zenn.dev/hakari_labs/articles/llm-cost-receipts-drift-watch)
+
 ```bash
 pip install gateledger
 ```

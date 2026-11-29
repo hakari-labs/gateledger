@@ -21,6 +21,8 @@ The numbers below were measured once on the held-out test set of the example app
 
 The judge has no power to block: its labels are not human, and against the other model's labels κ is below the 0.6 bar. The first panel had cleared both numeric thresholds; the rule that model-made labels never grant blocking power is what kept the judge advisory. The 69.0% is therefore the rate under the judge's reading of the rubric. On the 150 dev-set claims the judge failed 68% and the other model 34%, and without human labels it is not known which reading is right. Either way the 5% target was missed. [Evaluation report](https://github.com/hakari-labs/maint-agent/blob/main/eval/test_report.md) · [Demo: 30 recorded runs replayed, no live LLM calls](https://hakari-labs.github.io/maint-agent/)
 
+Articles (Japanese, Zenn): [Four kinds of hallucination in a maintenance-manual RAG](https://zenn.dev/hakari_labs/articles/maintenance-rag-hallucination-4types) · [Should an LLM judge be allowed to block?](https://zenn.dev/hakari_labs/articles/llm-judge-authority-receipts) · [Pricing the retries in a multi-stage LLM pipeline](https://zenn.dev/hakari_labs/articles/llm-cost-receipts-drift-watch)
+
 ```bash
 pip install gateledger
 ```
