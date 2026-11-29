@@ -1,6 +1,6 @@
 """gateledger: 多段の LLM パイプラインに、合否と料金の受領記録を残す。サーバー不要。"""
 
-__version__ = "0.1.0"  # ledger が記録に書くので、下の import より先に置く
+__version__ = "0.2.0"  # ledger が記録に書くので、下の import より先に置く
 
 from .calibration import MIN_KAPPA, MIN_LABELS, Calibration
 from .gate import Gate, GateBlocked

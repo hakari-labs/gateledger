@@ -4,7 +4,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-Planned as 0.2.0. Nothing here is on PyPI yet.
+## [0.2.0] - 2026-11-29
 
 ### Added
 

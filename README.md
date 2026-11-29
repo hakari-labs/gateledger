@@ -171,11 +171,11 @@ The author has run a multi-stage LLM system that produces long-form content ever
 
 gateledger and its example app were built over two days (27–28 November 2026) with a coding agent (Claude Code) doing the implementation, the evaluation runs and the first drafts of the documents; every commit carries a `Co-Authored-By` trailer. The author set the goals and constraints (subject, quality bar, zero spend), decided which model does what, and signed off on the work; the design details were also delegated to a model acting as designer; no person checked the test questions or the labels used to calibrate the judge, as the tables at the top say. The rules in the table above come from the author's own production system.
 
-## Status (v0.1.0)
+## Status (v0.2.0)
 
 Included: stages, the JSONL ledger, price tables, mechanical gates (`block` / `repair` / `record` / `waive`), judges (`Judge`) with verdict reuse, calibration (`gateledger calibrate`), `gateledger report` (terminal table, SVG, HTML), `gateledger watch` (degradation checks), and LLM adapters (fake and the Anthropic SDK, `pip install "gateledger[anthropic]"`).
 
-Unreleased (0.2.0, not on PyPI yet): `ClaudeCLIProvider` (one `claude -p` call per request, tools and settings off) and `CallBudget` (wraps any provider and stops before a call limit is exceeded).
+Added in 0.2.0: `ClaudeCLIProvider` (one `claude -p` call per request, tools and settings off) and `CallBudget` (wraps any provider and stops before a call limit is exceeded).
 
 Not yet: `with ledger.stage(...)` for using only the ledger and gates inside an existing orchestrator; separate records before and after a fallback (reason `fallback`; today the total uses the served model's price); a SQLite index (verdict reuse reads the JSONL ledger); the `cost` command; an OpenTelemetry exporter.
 

@@ -159,11 +159,11 @@ gateledger watch --dir runs --window 1d --baseline 14d --pipeline diagnose
 
 gateledger と例のアプリ (maint-agent) は、2026-11-27〜28 の 2 日間に、コーディングエージェント (Claude Code) に実装・評価の実行・文書の下書きを任せて作った (各コミットの `Co-Authored-By`)。作者がしたのは、狙いと制約 (題材・品質の線・費用 0 円)、どのモデルに何を任せるかの分け方、結果の検収で、設計の細部も設計役のモデルに決めさせた。
 
-## いまの範囲 (v0.1.0)
+## いまの範囲 (v0.2.0)
 
 入っている物: Stage・Ledger (JSONL)・料金表・機械的なゲート (`block` / `repair` / `record` / `waive`)・採点役 (`Judge`) と判定の再利用・校正 (`gateledger calibrate`)・`gateledger report` (端末の表・SVG・HTML)・`gateledger watch` (劣化の見張り)・LLM の受け口 (偽物と Anthropic の SDK)。
 
-未公開 (0.2.0・PyPI にはまだ無い): `ClaudeCLIProvider` (`claude -p` を 1 回の呼び出しとして使う・道具と設定は切る) と `CallBudget` (どの受け口でも包み、呼び出しの数が上限を超える前に止める)。
+0.2.0 で足した物: `ClaudeCLIProvider` (`claude -p` を 1 回の呼び出しとして使う・道具と設定は切る) と `CallBudget` (どの受け口でも包み、呼び出しの数が上限を超える前に止める)。
 
 まだ入っていない物: 既にあるオーケストレーターの中で記録とゲートだけを使う `with ledger.stage(...)`・振り替えの前後を分けた記録 (理由 `fallback`。いまは応えたモデルの単価で合計を計算する近似)・SQLite の索引 (判定の再利用は、いまは台帳の JSONL を読んで引く)・`cost` のコマンド・OpenTelemetry への出口。
 
