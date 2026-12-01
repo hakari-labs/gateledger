@@ -2,27 +2,19 @@
 
 [English](README.md) | 日本語
 
-多段の LLM パイプラインに、合否と料金の受領記録を残す。サーバー不要。
-頼んだモデルと応えたモデルを両方記録し、人との一致を測っていない採点役には止める権限を与えない。
+多段の LLM パイプラインに、合否と料金の受領記録を残す。サーバー不要で、記録は JSONL のファイルだけ。
+
+検索・回答・点検・やり直しのように段が 2 つ以上ある LLM のパイプラインを動かしていて、「この出力はどの点検を通ったのか」「やり直しにいくら払ったのか」「止めた採点役に、止める資格はあったのか」を後から答える必要がある人のための道具。
+
+| 困り事 | gateledger がする事 |
+|---|---|
+| 引数で飛ばせる点検は、いつか飛ばされたままになる。どの出力がその点検を通っていないのかも、後からは分からない | 点検は、落ちた時の扱い (`block`・`repair`・`record`) を必ず決めるゲートにする。飛ばす引数は無い。通さずに進める時は `waive(ステージ, ゲート, 理由)` を書き、実行のたびに記録に残る |
+| やり直しと採点し直しにも料金を払っているのに、合計に埋もれて見えない | LLM の呼び出しを 1 件ずつ、理由 (`initial`・`repair`・`rejudge`) と料金表の単価つきで記録する。やり直しに払った金額は足し算で出る。料金表に無いモデルはエラーにし、0 円とは書かない |
+| LLM の採点役が、人とどれだけ一致するかを測らないまま出力を止めている。上限や障害の後は、頼んだのと別のモデルが判定している事もある | 頼んだモデルと応えたモデルを両方記録する。採点役の判定で止めるのは、人のラベルで校正してあり (Cohen の κ が 0.6 以上・100 件以上)、頼んだモデルが応えた時だけ。それ以外の判定は参考として残す |
 
 ![1 回の実行のレポート。上に合否・合計金額・やり直しの割合、その下に費用の内訳の棒、ステージごとの金額とゲートの合否の表](https://raw.githubusercontent.com/hakari-labs/gateledger/main/docs/report.svg)
 
-いまの画像は `examples/diagnose.py` を偽物の LLM で回した物で、数字は実測ではない。
-例にしたアプリ ([maint-agent](https://github.com/hakari-labs/maint-agent)・設備保全の質問応答エージェント) のテスト用の問いで 1 回だけ測った値 (192 問・95% ブートストラップ区間)。問いの確認は人でなく 2 つの LLM の合議で、元の 202 問のうち合議が引っかかりを付けた 10 問は流していない。
-
-| 引用のでっち上げ (照合の前) | 支えの無い主張 (採点役による推定) | 答えの無い問いへの誤答 | 1 問の費用 | やり直しに使った費用の割合 |
-|---|---|---|---|---|
-| 1.9% [0.9, 3.0] (落ちた 18 回答は 1 回の直しで全部戻った) | 69.0% [64.3, 73.4] (目標 5%・届かず) | 16.3% [6.1, 26.5] (目標 10%・届かず) | $0.174 [0.160, 0.188] (Bedrock の定価) | 5.7% [3.2, 8.4] |
-
-| 採点役の一致 (ラベル 150 件・開発用) | Cohen の κ [95% 区間・問いの単位で引き直し] |
-|---|---|
-| 採点役の判定を見ずにラベルを付けた別のモデル 1 つ (Fable 5.2・人ではない) | 0.37 [0.22, 0.53] |
-| 前の 2 つのモデルの合議 (係の片方は採点役と同じモデル) | 0.85 [0.75, 0.93] |
-| 人 | 測っていない |
-
-採点役に止める権限は無い。ラベルが人の物でなく、別のモデルのラベルとの κ も線 0.6 に届かない。最初の合議は数字の線を 2 つとも超えていて、採点役を参考に留めたのは「モデルが付けたラベルでは止める権限を与えない」という決まりだった。このため 69.0% は、採点役の基準の読みでの率になる。開発用の 150 件の主張では、採点役の不合格は 68%・別のモデルは 34% で、人のラベルが無いのでどちらの読みが正しいかは分からない。どちらでも目標 5% には届かなかった。[評価レポート](https://github.com/hakari-labs/maint-agent/blob/main/eval/test_report.md) · [デモ: 録った 30 回の実行を再生・LLM は呼ばない](https://hakari-labs.github.io/maint-agent/)
-
-記事 (Zenn): [保全マニュアルの RAG で幻覚を 4 つに分けて測った](https://zenn.dev/hakari_labs/articles/maintenance-rag-hallucination-4types) · [LLM の採点役に止める権限を与えてよいか](https://zenn.dev/hakari_labs/articles/llm-judge-authority-receipts) · [多段の LLM パイプラインでやり直しに払った金額を出す](https://zenn.dev/hakari_labs/articles/llm-cost-receipts-drift-watch)
+1 回の実行を `gateledger report` で描いた物。画像は `examples/diagnose.py` を偽物の LLM で回した物で、数字は実測ではない。
 
 ```bash
 pip install gateledger
@@ -30,26 +22,68 @@ pip install gateledger
 
 ## 最小の例
 
-鍵なしでそのまま動く例は英語の [README.md](README.md#minimal-example) にある。長い例は `examples/diagnose.py` (偽物の LLM で回す)。下は本物の LLM で組む時の形だけを示す断片。
+このまま動く。応答は偽物の LLM が返すので、API の鍵は要らない。本物を呼ぶ時は `llm` に `AnthropicProvider()` を渡す。
 
 ```python
-from gateledger import Gate, Judge, Ledger, Pipeline, PriceTable, AnthropicProvider
+import json
 
-pipe = Pipeline("diagnose", ledger=Ledger("runs/"), prices=PriceTable.bundled("2026-11"), llm=AnthropicProvider())
+from gateledger import FakeProvider, FakeReply, Gate, Ledger, Pipeline, PriceTable, Usage
+from gateledger.report import render_text, summarize
+
+SOURCE = "Probable cause: fuel filter clogged. Drain water and replace the element."
+replies = [  # 1 回目は出典に無い引用、2 回目で直る
+    FakeReply('{"cause": "clogged fuel filter", "quote": "filter full of water"}', Usage(input=900, output=60)),
+    FakeReply('{"cause": "clogged fuel filter", "quote": "fuel filter clogged"}', Usage(input=1_000, output=60)),
+]
+llm = FakeProvider(replies)
+pipe = Pipeline("diagnose", ledger=Ledger("runs"), prices=PriceTable.bundled("2026-11"), llm=llm)
 
 
-@pipe.stage("answer", model="claude-opus-5-5")  # 料金表に無いモデルはここでエラー
-def answer(ctx, evidence):
-    prompt = build_prompt(evidence, ctx.findings)  # repair の時は落ちたゲートの指摘が入る
-    return parse(ctx.llm.complete([{"role": "user", "content": prompt}]).text)
+@pipe.stage("answer", model="claude-opus-5-5")  # 料金表に無いモデルは、実行の時でなくここでエラー
+def answer(ctx, question):
+    fix = f"\nFix: {ctx.findings}" if ctx.findings else ""  # やり直しの時は、落ちたゲートの指摘が入る
+    return json.loads(ctx.llm.complete([{"role": "user", "content": question + fix}]).text)
 
 
-pipe.gate("answer", Gate("quotes_exist", check=quotes_in_sources, on_fail="repair"))  # 機械的な点検 (無料)
-supported = Judge("rubrics/supported.md", model="claude-sonnet-5-5", view=lambda out, _: out["causes"])
-pipe.gate("answer", Gate("supported", check=supported, on_fail="block"))  # 採点役 (校正するまでは記録だけ)
+def quote_in_source(out, _input):  # 機械的な点検。空の list なら合格
+    return [] if out["quote"] in SOURCE else [f"quote not in source: {out['quote']}"]
 
-result = pipe.run(evidence)  # result.output / result.verdicts / result.cost
+
+pipe.gate("answer", Gate("quote_exists", check=quote_in_source, on_fail="repair"))
+result = pipe.run("Engine cranks but will not start. Why?")
+print(result.output, f"${result.cost:.4f}")
+print(render_text(summarize(pipe.ledger.read(result.run_id))))  # ステージ・ゲート・金額の表
 ```
+
+実行は `runs/<run_id>.jsonl` に残る。呼び出し 2 件 (`initial`・`repair`)、落ちたゲートと通ったゲート、それぞれの金額が入る。
+`gateledger report --dir runs --svg report.svg --html report.html` で、最新の実行を上の画像の形に描く。
+採点役・免除したゲート・頼んだモデルと応えたモデルの食い違いまで入れた長い例は [`examples/diagnose.py`](examples/diagnose.py)。
+
+## 本物のパイプラインで分かった事
+
+例にしたアプリ [maint-agent](https://github.com/hakari-labs/maint-agent) は、公開の整備マニュアル 18 冊から、設備の故障の原因を頁と引用文つきで答える。テスト用の問いで 1 回だけ測った (192 問・95% ブートストラップ区間)。答えの質に置いた目標 2 つには、どちらも届かなかった。下の数字は全部、台帳の記録から出した。
+
+| 測った物 | 結果 | 目標 |
+|---|---|---|
+| 引用のでっち上げ (文字列の照合のゲートの前) | 1.9% [0.9, 3.0]。落ちた 18 回答は 1 回の直しで全部戻った | 置かずに測った |
+| 答えの無い問いへの誤答 | 16.3% [6.1, 26.5] | 10% 以下・**届かず** |
+| 支えの無い主張 (採点役による推定) | 69.0% [64.3, 73.4] | 5% 以下・**届かず** |
+| 1 問の費用 | $0.174 [0.160, 0.188] (Bedrock の定価) | 測って出した |
+| やり直しに使った費用の割合 | 5.7% [3.2, 8.4] | 測って出した |
+
+テスト用の問いの確認は人でなく 2 つの LLM の合議で、元の 202 問のうち合議が引っかかりを付けた 10 問は流していない。
+
+| 採点役の一致 (ラベル 150 件・開発用) | Cohen の κ [95% 区間・問いの単位で引き直し] |
+|---|---|
+| 採点役の判定を見ずにラベルを付けた別のモデル 1 つ (Fable 5.2・人ではない) | 0.37 [0.22, 0.53] |
+| 前の 2 つのモデルの合議 (係の片方は採点役と同じモデル) | 0.85 [0.75, 0.93] |
+| 人 | 測っていない |
+
+採点役に止める権限は無い。ラベルが人の物でなく、別のモデルのラベルとの κ も線 0.6 に届かない。最初の合議は数字の線を 2 つとも超えていて、採点役を参考に留めたのは「モデルが付けたラベルでは止める権限を与えない」という決まりだった。このため 69.0% は、採点役の基準の読みでの率になる。開発用の 150 件の主張では、採点役の不合格は 68%・別のモデルは 34% で、人のラベルが無いのでどちらの読みが正しいかは分からない。どちらでも目標 5% には届かなかった。
+
+- [評価レポート](https://github.com/hakari-labs/maint-agent/blob/main/eval/test_report.md)
+- [デモ: 録った 30 回の実行を再生・LLM は呼ばない](https://hakari-labs.github.io/maint-agent/)
+- 記事 (Zenn): [保全マニュアルの RAG で幻覚を 4 つに分けて測った](https://zenn.dev/hakari_labs/articles/maintenance-rag-hallucination-4types) · [LLM の採点役に止める権限を与えてよいか](https://zenn.dev/hakari_labs/articles/llm-judge-authority-receipts) · [多段の LLM パイプラインでやり直しに払った金額を出す](https://zenn.dev/hakari_labs/articles/llm-cost-receipts-drift-watch)
 
 ## 決まり
 
@@ -159,7 +193,7 @@ gateledger watch --dir runs --window 1d --baseline 14d --pipeline diagnose
 | 流し直しのたびに同じ依頼文が送られていたが、なぜ送ったかが残っておらず、無駄が見つけられなかった | すべての呼び出しに理由 (初回・直し・採点し直し) を付ける |
 | 段ごとに使うモデルを決める表と、費用を抑える設定への切り替えを運用している。替えた時に質が保たれたかは、別の記録を突き合わせて見ていた | ステージごとのモデルは設定で替えられるようにし、質と金額を同じ記録から同じ表に出す |
 
-gateledger と例のアプリ (maint-agent) は、2026-11-27〜28 の 2 日間に、コーディングエージェント (Claude Code) に実装・評価の実行・文書の下書きを任せて作った (各コミットの `Co-Authored-By`)。作者がしたのは、狙いと制約 (題材・品質の線・費用 0 円)、どのモデルに何を任せるかの分け方、結果の検収で、設計の細部も設計役のモデルに決めさせた。
+gateledger と例のアプリ (maint-agent) は、2026-11-27〜28 の 2 日間に、コーディングエージェント (Claude Code) に実装・評価の実行・文書の下書きを任せて作った (各コミットの `Co-Authored-By`)。作者がしたのは、狙いと制約 (題材・品質の線・費用 0 円)、どのモデルに何を任せるかの分け方、結果の検収で、設計の細部も設計役のモデルに決めさせた。テスト用の問いも、採点役の校正に使ったラベルも、人は確かめていない (上の表のとおり)。上の表の決まりは、作者自身の運用から来ている。
 
 ## いまの範囲 (v0.2.0)
 

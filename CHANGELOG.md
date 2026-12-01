@@ -4,6 +4,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- `gateledger calibrate` prints a one-line error (exit 2) when the rubric or the label file is missing or a label is invalid, instead of a traceback.
+- `PriceTable.bundled(name)` with an unknown name now says which tables are bundled and points to `PriceTable.load(path)`.
+
+### Changed
+
+- README (English and Japanese): the first screen now states who the library is for, the three troubles it answers and what it does about each, before the example and the results. The Japanese README carries the same runnable example as the English one. No API change.
+
 ## [0.2.0] - 2026-11-29
 
 ### Added

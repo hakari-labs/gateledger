@@ -1,27 +1,18 @@
 # gateledger
 
 Pass/fail and cost receipts for multi-stage LLM pipelines. No server, just JSONL files.
-It records both the model you asked for and the model that answered, and a judge model that has not been checked against human labels never gets to stop the pipeline.
+
+It is for people who run an LLM pipeline with more than one step (retrieve, answer, check, retry) and need to answer afterwards which checks an output went through, what the retries cost, and whether the judge that stopped it had earned that right.
+
+| The trouble | What gateledger does |
+|---|---|
+| A check that an argument can switch off ends up switched off, and later nobody can tell which outputs it never saw | Checks are gates with a required failure mode (`block`, `repair` or `record`). There is no skip argument. Going past a gate means writing `waive(stage, gate, reason)`, and every run records it |
+| Retries and re-judging cost money, but the amount is buried in the total | Every LLM call is recorded with a reason (`initial`, `repair`, `rejudge`) and priced from a table, so the cost of retries is a plain sum. A model missing from the price table is an error, never $0 |
+| An LLM judge stops outputs although nobody measured how well it agrees with people. After a rate limit, the verdict may even come from a different model than the one you asked for | The requested and the served model are both recorded. A judge's verdict stops a run only if the judge was calibrated against human labels (Cohen's κ ≥ 0.6 on at least 100 labels) and the model that answered is the one that was asked. Any other verdict is kept as advisory |
 
 ![Report for one run: pass/fail, total cost and the share spent on retries at the top, then a cost breakdown bar, then cost and gate results per stage](https://raw.githubusercontent.com/hakari-labs/gateledger/main/docs/report.svg)
 
-The image above comes from `examples/diagnose.py` run against a fake LLM, so its numbers are illustrative.
-
-The numbers below were measured once on the held-out test set of the example app ([maint-agent](https://github.com/hakari-labs/maint-agent), an equipment-maintenance QA agent; 192 questions, 95% bootstrap CI). The questions were checked by a panel of two LLMs, not by people, and 10 of the original 202 that the panel flagged were not run:
-
-| Fabricated quotes (before the check) | Unsupported claims (judge estimate) | Wrong answers to unanswerable questions | Cost per question | Share of cost spent on retries |
-|---|---|---|---|---|
-| 1.9% [0.9, 3.0] (all 18 affected answers recovered by one repair) | 69.0% [64.3, 73.4] (target 5%, missed) | 16.3% [6.1, 26.5] (target 10%, missed) | $0.174 [0.160, 0.188] at Bedrock list prices | 5.7% [3.2, 8.4] |
-
-| Judge agreement (150 labels, dev set) | Cohen's κ [95% CI, resampling questions] |
-|---|---|
-| Judge vs. one other model that labelled without seeing the judge's verdicts (Fable 5.2, not human) | 0.37 [0.22, 0.53] |
-| Judge vs. the earlier two-model panel (one of its two labellers was the judge's own model) | 0.85 [0.75, 0.93] |
-| Judge vs. human | not measured |
-
-The judge has no power to block: its labels are not human, and against the other model's labels κ is below the 0.6 bar. The first panel had cleared both numeric thresholds; the rule that model-made labels never grant blocking power is what kept the judge advisory. The 69.0% is therefore the rate under the judge's reading of the rubric. On the 150 dev-set claims the judge failed 68% and the other model 34%, and without human labels it is not known which reading is right. Either way the 5% target was missed. [Evaluation report](https://github.com/hakari-labs/maint-agent/blob/main/eval/test_report.md) · [Demo: 30 recorded runs replayed, no live LLM calls](https://hakari-labs.github.io/maint-agent/)
-
-Articles (Japanese, Zenn): [Four kinds of hallucination in a maintenance-manual RAG](https://zenn.dev/hakari_labs/articles/maintenance-rag-hallucination-4types) · [Should an LLM judge be allowed to block?](https://zenn.dev/hakari_labs/articles/llm-judge-authority-receipts) · [Pricing the retries in a multi-stage LLM pipeline](https://zenn.dev/hakari_labs/articles/llm-cost-receipts-drift-watch)
+One run as `gateledger report` draws it. The image comes from `examples/diagnose.py` run against a fake LLM, so its numbers are illustrative.
 
 ```bash
 pip install gateledger
@@ -66,6 +57,32 @@ The run is written to `runs/<run_id>.jsonl`: two calls (`initial`, then `repair`
 `gateledger report --dir runs --svg report.svg --html report.html` renders the latest run as above.
 A longer example with a judge, a waived gate and a model mismatch is in [`examples/diagnose.py`](examples/diagnose.py).
 
+## What it showed on a real pipeline
+
+The example app, [maint-agent](https://github.com/hakari-labs/maint-agent), answers equipment-maintenance questions from 18 public manuals with page citations and verbatim quotes. It was measured once on a held-out test set (192 questions, 95% bootstrap CI). Both targets set for answer quality were missed. Every number below comes out of the ledger.
+
+| Measured | Result | Target |
+|---|---|---|
+| Fabricated quotes, before the string-matching gate | 1.9% [0.9, 3.0]. All 18 affected answers were recovered by one repair | None set |
+| Wrong answers to unanswerable questions | 16.3% [6.1, 26.5] | 10% or less, **missed** |
+| Unsupported claims (judge estimate) | 69.0% [64.3, 73.4] | 5% or less, **missed** |
+| Cost per question | $0.174 [0.160, 0.188] at Bedrock list prices | Reported, no target |
+| Share of cost spent on retries | 5.7% [3.2, 8.4] | Reported, no target |
+
+The test questions were checked by a panel of two LLMs, not by people, and 10 of the original 202 that the panel flagged were not run.
+
+| Judge agreement (150 labels, dev set) | Cohen's κ [95% CI, resampling questions] |
+|---|---|
+| Judge vs. one other model that labelled without seeing the judge's verdicts (Fable 5.2, not human) | 0.37 [0.22, 0.53] |
+| Judge vs. the earlier two-model panel (one of its two labellers was the judge's own model) | 0.85 [0.75, 0.93] |
+| Judge vs. human | not measured |
+
+The judge has no power to block: its labels are not human, and against the other model's labels κ is below the 0.6 bar. The first panel had cleared both numeric thresholds; the rule that model-made labels never grant blocking power is what kept the judge advisory. The 69.0% is therefore the rate under the judge's reading of the rubric. On the 150 dev-set claims the judge failed 68% and the other model 34%, and without human labels it is not known which reading is right. Either way the 5% target was missed.
+
+- [Evaluation report](https://github.com/hakari-labs/maint-agent/blob/main/eval/test_report.md) (Japanese)
+- [Demo: 30 recorded runs replayed, no live LLM calls](https://hakari-labs.github.io/maint-agent/)
+- Articles (Japanese, Zenn): [Four kinds of hallucination in a maintenance-manual RAG](https://zenn.dev/hakari_labs/articles/maintenance-rag-hallucination-4types) · [Should an LLM judge be allowed to block?](https://zenn.dev/hakari_labs/articles/llm-judge-authority-receipts) · [Pricing the retries in a multi-stage LLM pipeline](https://zenn.dev/hakari_labs/articles/llm-cost-receipts-drift-watch)
+
 ## Rules
 
 | Rule | What it means |
@@ -79,6 +96,7 @@ A longer example with a judge, a waived gate and a model mismatch is in [`exampl
 | Mechanical checks first | Within a stage, mechanical gates run before judge gates regardless of the order they were added, so nothing a free check already rejected is sent to a paid judge |
 | Verdict reuse | The key is the fingerprint of what the judge was shown (`view`) plus the rubric version. The model is recorded but not part of the key, so switching judges reuses earlier verdicts at no cost. A reused verdict keeps the original run id and the amount it saved. If `view` returns `None`, nothing is judged (no cost, treated as pass) |
 | Rubric versions | The version comes from the SHA-256 of the rubric file (`supported@bf57b3922ae8`). Editing the file changes the version, and earlier verdicts and calibrations stop applying. The version cannot be forgotten |
+| Only a calibrated judge may block | See the next section |
 
 ## When a judge may stop the pipeline
 

@@ -274,3 +274,9 @@ def test_κの値():
     pairs = [("pass", "pass")] * 20 + [("pass", "fail")] * 5 + [("fail", "pass")] * 10 + [("fail", "fail")] * 15
     assert cohen_kappa(pairs) == pytest.approx(0.4)  # 一致 0.7・偶然の一致 0.5
     assert cohen_kappa([("pass", "pass")] * 5) is None  # 全部同じ判定では出せない
+
+
+def test_校正の命令は無いファイルをトレースバックでなく1行で返す(tmp_path, rubric, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        main(["calibrate", str(rubric), str(tmp_path / "no_labels.jsonl"), "--model", SONNET, "--dir", str(tmp_path)])
+    assert stopped.value.code == 2 and "no_labels.jsonl" in capsys.readouterr().err

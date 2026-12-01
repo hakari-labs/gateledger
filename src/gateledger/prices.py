@@ -95,7 +95,15 @@ class PriceTable(BaseModel):
     @classmethod
     def bundled(cls, name: str = "2026-11") -> PriceTable:
         """パッケージに同梱した料金表を読む。"""
-        data = resources.files("gateledger.price_tables").joinpath(f"{name}.toml").read_bytes()
+        tables = resources.files("gateledger.price_tables")
+        try:
+            data = tables.joinpath(f"{name}.toml").read_bytes()
+        except FileNotFoundError:
+            have = sorted(p.name.removesuffix(".toml") for p in tables.iterdir() if p.name.endswith(".toml"))
+            raise FileNotFoundError(
+                f"同梱の料金表に {name!r} がありません (あるのは {', '.join(have)})。"
+                "自分の料金表を使う時は PriceTable.load(パス) で読んでください"
+            ) from None
         return cls.model_validate(tomllib.loads(data.decode("utf-8")))
 
     def require(self, model: str) -> ModelPrice:

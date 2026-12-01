@@ -59,7 +59,10 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(render_watch(found))
         return 1 if found.suspect else 0
     if args.command == "calibrate":
-        result = ledger.calibrate(Rubric.load(args.rubric).id, args.model, args.labels)
+        try:
+            result = ledger.calibrate(Rubric.load(args.rubric).id, args.model, args.labels)
+        except (OSError, ValueError) as e:  # 無いファイル・ラベルの不備は、トレースバックでなく 1 行で返す
+            parser.error(str(e))
         sys.stdout.write(render_calibration(result))
         print(f"Recorded: {ledger.calibrations_path}")
         return 0

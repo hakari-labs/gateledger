@@ -50,3 +50,8 @@ def test_料金表の書き間違いは読み込みで落ちる(tmp_path):
     path.write_text('as_of = "x"\n[models.m]\ninput = 1\noutput = 1\ncache_read = 1\ncache_wirte = 1\n')
     with pytest.raises(ValueError):
         PriceTable.load(path)
+
+
+def test_同梱に無い料金表の名前は_ある名前を挙げて落ちる():
+    with pytest.raises(FileNotFoundError, match="2026-11"):
+        PriceTable.bundled("1999-01")
