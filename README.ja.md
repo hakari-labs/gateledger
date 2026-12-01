@@ -83,7 +83,7 @@ print(render_text(summarize(pipe.ledger.read(result.run_id))))  # ステージ�
 
 - [評価レポート](https://github.com/hakari-labs/maint-agent/blob/main/eval/test_report.md)
 - [デモ: 録った 30 回の実行を再生・LLM は呼ばない](https://hakari-labs.github.io/maint-agent/)
-- 記事 (Zenn): [保全マニュアルの RAG で幻覚を 4 つに分けて測った](https://zenn.dev/hakari_labs/articles/maintenance-rag-hallucination-4types) · [LLM の採点役に止める権限を与えてよいか](https://zenn.dev/hakari_labs/articles/llm-judge-authority-receipts) · [多段の LLM パイプラインでやり直しに払った金額を出す](https://zenn.dev/hakari_labs/articles/llm-cost-receipts-drift-watch)
+- 記事 (Zenn): [設備保全マニュアルを引く AI (RAG) の間違いを 4 つに分けて測った](https://zenn.dev/hakari_labs/articles/maintenance-rag-hallucination-4types) · [LLM の答えを別の LLM に採点させ、不合格なら止めてよいか](https://zenn.dev/hakari_labs/articles/llm-judge-authority-receipts) · [LLM の請求のうち、やり直しに払ったのはいくらか](https://zenn.dev/hakari_labs/articles/llm-cost-receipts-drift-watch)
 
 ## 決まり
 
