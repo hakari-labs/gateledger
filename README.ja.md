@@ -195,7 +195,7 @@ gateledger watch --dir runs --window 1d --baseline 14d --pipeline diagnose
 
 gateledger と例のアプリ (maint-agent) は、2026-11-27〜28 の 2 日間に、コーディングエージェント (Claude Code) に実装・評価の実行・文書の下書きを任せて作った (各コミットの `Co-Authored-By`)。作者がしたのは、狙いと制約 (題材・品質の線・費用 0 円)、どのモデルに何を任せるかの分け方、結果の検収で、設計の細部も設計役のモデルに決めさせた。テスト用の問いも、採点役の校正に使ったラベルも、人は確かめていない (上の表のとおり)。上の表の決まりは、作者自身の運用から来ている。
 
-## いまの範囲 (v0.2.0)
+## いまの範囲 (v0.2.1)
 
 入っている物: Stage・Ledger (JSONL)・料金表・機械的なゲート (`block` / `repair` / `record` / `waive`)・採点役 (`Judge`) と判定の再利用・校正 (`gateledger calibrate`)・`gateledger report` (端末の表・SVG・HTML)・`gateledger watch` (劣化の見張り)・LLM の受け口 (偽物と Anthropic の SDK)。
 
