@@ -81,7 +81,7 @@ The judge has no power to block: its labels are not human, and against the other
 
 - [Evaluation report](https://github.com/hakari-labs/maint-agent/blob/main/eval/test_report.md) (Japanese)
 - [Demo: 30 recorded runs replayed, no live LLM calls](https://hakari-labs.github.io/maint-agent/)
-- Articles (Japanese, Zenn): [Four kinds of hallucination in a maintenance-manual RAG](https://zenn.dev/hakari_labs/articles/maintenance-rag-hallucination-4types) · [Should an LLM judge be allowed to block?](https://zenn.dev/hakari_labs/articles/llm-judge-authority-receipts) · [Pricing the retries in a multi-stage LLM pipeline](https://zenn.dev/hakari_labs/articles/llm-cost-receipts-drift-watch)
+- Articles (Japanese, Zenn): [Finding the right manual page 9 times in 10, and the errors that remain](https://zenn.dev/hakari_labs/articles/maintenance-rag-hallucination-4types) · [Should an LLM judge be allowed to block?](https://zenn.dev/hakari_labs/articles/llm-judge-authority-receipts) · [Pricing the retries in a multi-stage LLM pipeline](https://zenn.dev/hakari_labs/articles/llm-cost-receipts-drift-watch)
 
 ## Rules
 
